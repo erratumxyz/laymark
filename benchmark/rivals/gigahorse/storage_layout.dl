@@ -1,0 +1,31 @@
+// Storage-layout client for Gigahorse: emits each top-level storage construct the storage
+// modelling library recovers, with its packed byte range and inferred type where it has them.
+#include "../clientlib/decompiler_imports.dl"
+#include "../clientlib/guards.dl"
+
+// kind, slot (hex constant), byteLow, byteHigh, type ("" when none)
+.decl LayoutOut(kind: symbol, slot: Value, low: number, high: number, type: symbol)
+.output LayoutOut
+
+LayoutOut("var", c, 0, 31, t) :-
+  ProcessedStorageVariable($Storage(), $Variable($Constant(c)), $Variable($Constant(c))),
+  StorageVariable_Type($Storage(), $Variable($Constant(c)), t).
+LayoutOut("var", c, 0, 31, "") :-
+  ProcessedStorageVariable($Storage(), $Variable($Constant(c)), $Variable($Constant(c))),
+  !StorageVariable_Type($Storage(), $Variable($Constant(c)), _).
+LayoutOut("packed", c, low, high, t) :-
+  StorageVariable_Type($Storage(), $TightlyPackedVariable($Constant(c), low, high), t).
+LayoutOut("packed", c, low, high, "") :-
+  ProcessedStorageVariable($Storage(), $Variable($Constant(c)), $TightlyPackedVariable($Constant(c), low, high)),
+  !StorageVariable_Type($Storage(), $TightlyPackedVariable($Constant(c), low, high), _).
+LayoutOut("mapping", c, 0, 31, "") :-
+  IsStorageConstruct($Storage(), $Mapping($Constant(c))).
+LayoutOut("array", c, 0, 31, t) :-
+  IsDataStructureConstruct($Storage(), $Array($Constant(c))),
+  DataStructure_Type($Storage(), $Array($Constant(c)), t).
+LayoutOut("array", c, 0, 31, "") :-
+  IsDataStructureConstruct($Storage(), $Array($Constant(c))),
+  !DataStructure_Type($Storage(), $Array($Constant(c)), _).
+LayoutOut("static_array", c, 0, 31, t) :-
+  IsStorageConstruct($Storage(), $StaticArray($Constant(c), _)),
+  DataStructure_Type($Storage(), $StaticArray($Constant(c), _), t).

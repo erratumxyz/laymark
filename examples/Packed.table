@@ -1,0 +1,7 @@
+slot  offset  width  kind       readers  writers
+0x0        0     20  scalar           4        1
+0x0       20      1  scalar           2        0
+0x0       21      8  scalar           1        0
+0x1        0     32  scalar           2        1
+0x2        0     32  map              1        1
+0x3        0     32  dyn_array        1        1

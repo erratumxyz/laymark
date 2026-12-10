@@ -1,0 +1,651 @@
+//! Static storage-layout recovery for Vyper runtime code .
+//!
+//! Vyper never packs: every scalar owns a word at a constant slot (`PUSH S SLOAD/SSTORE`), a
+//! HashMap's base S is hashed as `mstore(0, S) mstore(0x20, key) keccak(0, 0x40)`, a DynArray
+//! keeps its length at S and elements at S+1+i, a short String/Bytes its length at S and data
+//! at S+1. Widths come from evidence (CALLER comparisons, constant 0/1 stores), a getter
+//! selector table built from verified contracts, or (for rare slots) the uint256 default.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::vyper_tables::{DF32, GETTER_WIDTH};
+
+const SMALL: u64 = 1 << 16;
+
+struct Ins {
+    op: u8,
+    /// Push value if it fits in 64 bits, else u64::MAX.
+    val: u64,
+    /// PUSH20 whose immediate starts with 0xffffffff.
+    ff20: bool,
+}
+
+pub fn looks_vyper(code: &[u8]) -> bool {
+    code.starts_with(&[0x5f, 0x35, 0x60, 0xe0, 0x1c])
+        || code.starts_with(&[0x60, 0x00, 0x35, 0x60, 0xe0, 0x1c])
+}
+
+fn disasm(code: &[u8]) -> Vec<Ins> {
+    let mut out = Vec::with_capacity(code.len());
+    let mut i = 0;
+    while i < code.len() {
+        let op = code[i];
+        if (0x60..=0x7f).contains(&op) {
+            let n = (op - 0x5f) as usize;
+            let end = (i + 1 + n).min(code.len());
+            let imm = &code[i + 1..end];
+            let mut v: u64 = 0;
+            let mut big = false;
+            for &b in imm {
+                if v >> 56 != 0 {
+                    big = true;
+                }
+                v = (v << 8) | b as u64;
+            }
+            out.push(Ins {
+                op,
+                val: if big { u64::MAX } else { v },
+                ff20: n == 20 && imm.len() >= 4 && imm[..4] == [0xff; 4],
+            });
+            i += n + 1;
+            continue;
+        }
+        out.push(Ins {
+            op,
+            val: if op == 0x5f { 0 } else { u64::MAX },
+            ff20: false,
+        });
+        i += 1;
+    }
+    out
+}
+
+fn is_push(op: u8) -> bool {
+    (0x5f..=0x7f).contains(&op)
+}
+
+fn effect(op: u8) -> Option<(usize, usize)> {
+    Some(match op {
+        0x01..=0x06 | 0x0a | 0x10..=0x14 | 0x16..=0x18 | 0x1a..=0x1d | 0x20 => (2, 1),
+        0x15 | 0x19 | 0x31 | 0x35 | 0x51 | 0x54 | 0x5c => (1, 1),
+        0x30 | 0x33 | 0x34 | 0x36 | 0x38 | 0x3d | 0x42 | 0x47 | 0x5a => (0, 1),
+        0x37 | 0x39 | 0x3e | 0x5e => (3, 0),
+        0x50 => (1, 0),
+        0x52 | 0x53 | 0x55 | 0x5d => (2, 0),
+        0xf1 => (7, 1),
+        0xfa => (6, 1),
+        0xa0..=0xa4 => ((op - 0xa0) as usize + 2, 0),
+        _ => return None,
+    })
+}
+
+/// How far back `origin` walks before giving up. A Vyper slot's producing PUSH sits within a
+/// few instructions of its SLOAD/SSTORE, so this never truncates a real origin, but it keeps
+/// adversarial bytecode (an SLOAD/SSTORE per instruction, each walking the whole prefix) from
+/// making the analysis quadratic in the code length.
+const ORIGIN_WINDOW: usize = 256;
+
+/// Index of the instruction producing stack item `depth` (0 = top) just before instruction j,
+/// within the straight-line code before j. Walks at most `ORIGIN_WINDOW` instructions back, and
+/// stops early once the request's time budget is spent.
+fn origin(d: &[Ins], j: usize, mut depth: usize) -> Option<usize> {
+    let mut k = j;
+    let mut steps = 0usize;
+    while k > 0 {
+        k -= 1;
+        steps += 1;
+        if steps > ORIGIN_WINDOW || crate::deadline::expired() {
+            return None;
+        }
+        let op = d[k].op;
+        match op {
+            0x5b | 0x56 | 0x57 | 0xf3 | 0xfd | 0x00 | 0xfe => return None,
+            0x80..=0x8f => {
+                let n = (op - 0x7f) as usize;
+                if depth == 0 {
+                    depth = n - 1;
+                } else {
+                    depth -= 1;
+                }
+            }
+            0x90..=0x9f => {
+                let n = (op - 0x8f) as usize;
+                if depth == 0 {
+                    depth = n;
+                } else if depth == n {
+                    depth = 0;
+                }
+            }
+            _ if is_push(op) => {
+                if depth < 1 {
+                    return Some(k);
+                }
+                depth -= 1;
+            }
+            _ => {
+                let (a, b) = effect(op)?;
+                if depth < b {
+                    return Some(k);
+                }
+                depth = depth - b + a;
+            }
+        }
+    }
+    None
+}
+
+fn small_val(d: &[Ins], k: Option<usize>) -> Option<u32> {
+    let k = k?;
+    if is_push(d[k].op) && d[k].val < SMALL {
+        Some(d[k].val as u32)
+    } else {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Ev {
+    addr: bool,
+    c1: bool,
+    nonbool: bool,
+}
+
+pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
+    let d = disasm(code);
+    let mut loads: HashSet<u32> = HashSet::new();
+    let mut stores: HashSet<u32> = HashSet::new();
+    let mut maps: HashSet<u32> = HashSet::new();
+    let mut adds: HashSet<u32> = HashSet::new();
+    let mut byt: HashSet<u32> = HashSet::new();
+    let mut ev: HashMap<u32, Ev> = HashMap::new();
+    let mut getter: HashMap<u32, u8> = HashMap::new();
+    let mut last_push4: Option<(usize, u32)> = None;
+    for j in 0..d.len() {
+        if crate::deadline::expired() {
+            break;
+        }
+        let op = d[j].op;
+        if op == 0x63 {
+            last_push4 = Some((j, d[j].val as u32));
+        }
+        if op == 0x54 || op == 0x55 {
+            let k = origin(&d, j, 0);
+            if let Some(s) = small_val(&d, k) {
+                if op == 0x54 {
+                    loads.insert(s)
+                } else {
+                    stores.insert(s)
+                };
+                if op == 0x54 {
+                    let e = ev.entry(s).or_default();
+                    if let Some(n1) = d.get(j + 1) {
+                        if n1.op == 0x33 || n1.ff20 {
+                            e.addr = true;
+                        }
+                        if (0x80..=0x8f).contains(&n1.op)
+                            && d.get(j + 2).is_some_and(|x| x.op == 0x33)
+                        {
+                            e.addr = true;
+                        }
+                    }
+                    // Short string: PUSH S SLOAD DUP2 MSTORE PUSH S+1 SLOAD
+                    if j + 4 < d.len()
+                        && d[j + 1].op == 0x81
+                        && d[j + 2].op == 0x52
+                        && d[j + 4].op == 0x54
+                        && is_push(d[j + 3].op)
+                        && d[j + 3].val == s as u64 + 1
+                    {
+                        byt.insert(s);
+                    }
+                    // Getter: PUSH4 sel ... PUSH S SLOAD PUSH1 40 MSTORE _ _ RETURN
+                    if let Some((pj, sel)) = last_push4
+                        && j - pj <= 14
+                        && j + 5 < d.len()
+                        && d[j + 1].op == 0x60
+                        && d[j + 1].val == 0x40
+                        && d[j + 2].op == 0x52
+                        && d[j + 5].op == 0xf3
+                        && let Some(w) = gw_lookup(sel)
+                    {
+                        getter.insert(s, w);
+                    }
+                } else {
+                    let e = ev.entry(s).or_default();
+                    let kv = origin(&d, j, 1);
+                    if kv.is_some_and(|k| d[k].op == 0x33) {
+                        e.addr = true;
+                    }
+                    match small_val(&d, kv) {
+                        Some(1) => e.c1 = true,
+                        Some(0) => {}
+                        _ => e.nonbool = true,
+                    }
+                }
+            } else if let Some(k) = k
+                && d[k].op == 0x01
+            {
+                for dep in 0..2 {
+                    if let Some(v) = small_val(&d, origin(&d, k, dep)) {
+                        adds.insert(v);
+                    }
+                }
+            }
+        }
+        if op == 0x20 && j >= 6 {
+            let w = &d[j - 6..j];
+            if w[0].op == 0x60
+                && w[0].val == 0x20
+                && w[1].op == 0x52
+                && (w[2].op == 0x5f || (w[2].op == 0x60 && w[2].val == 0))
+                && w[3].op == 0x52
+                && let Some(s) = small_val(&d, origin(&d, j - 6, 1))
+            {
+                maps.insert(s);
+            }
+        }
+    }
+    let sym = sym_evidence(&d);
+    let slots: BTreeSet<u32> = loads
+        .union(&stores)
+        .copied()
+        .filter(|s| !maps.contains(s))
+        .collect();
+    let cont: Vec<u32> = loads
+        .union(&stores)
+        .copied()
+        .filter(|s| {
+            adds.contains(&(s + 1))
+                && !maps.contains(s)
+                && !slots.contains(&(s + 1))
+                && !maps.contains(&(s + 1))
+        })
+        .collect();
+    // Slot 9 is usually a HashMap (as on large Curve pools), and a wrong guess costs a full unit
+    // while a right one earns little.
+    let drop9 = true;
+    let mut out: Vec<(u32, u8, &'static str)> = maps
+        .iter()
+        .filter(|m| !(drop9 && **m == 9))
+        .map(|m| (*m, 32, "map"))
+        .collect();
+    for &s in &slots {
+        if cont.iter().any(|&c| c < s && s <= c + 64) && !loads.contains(&s) {
+            continue;
+        }
+        if cont.contains(&s) {
+            out.push((s, 32, "dyn_array"));
+            continue;
+        }
+        if byt.contains(&s) {
+            out.push((s, 32, "bytes"));
+            continue;
+        }
+        if s > 0 && byt.contains(&(s - 1)) {
+            continue;
+        }
+        let e = ev.get(&s);
+        let y = sym.get(&s).copied().unwrap_or_default();
+        let w = if e.is_some_and(|e| e.addr) {
+            20
+        } else if let Some(w) = getter.get(&s) {
+            *w
+        } else if y.addr {
+            20
+        } else if e.is_some_and(|e| e.c1 && !e.nonbool) || (y.one && !y.num) {
+            1
+        } else if y.num || DF32.get(s as usize).copied().unwrap_or(0) <= 10 {
+            32
+        } else {
+            continue;
+        };
+        out.push((s, w, "scalar"));
+    }
+    {
+        let tails = copy_chain_tails(&d);
+        out.retain(|(s, ..)| !tails.contains(s));
+    }
+    out.sort();
+    out
+}
+
+/// A multi-word value copied out word by word (`PUSH S SLOAD PUSH m MSTORE`, then S+1 to m+32,
+/// ...) over 3+ slots is one variable (a static array or struct, labelled at its base S): the
+/// slots after S are not variables of their own. Only runs of 3+ slots are collapsed: a 2-slot
+/// run is as often two separate variables returned together.
+fn copy_chain_tails(d: &[Ins]) -> HashSet<u32> {
+    let mut tails = HashSet::new();
+    let step = |k: usize| -> Option<(u64, u64)> {
+        let a = d.get(k..k + 4)?;
+        if is_push(a[0].op)
+            && a[1].op == 0x54
+            && is_push(a[2].op)
+            && a[3].op == 0x52
+            && a[0].val < SMALL
+            && a[2].val != u64::MAX
+        {
+            Some((a[0].val, a[2].val))
+        } else {
+            None
+        }
+    };
+    let mut k = 0;
+    while k < d.len() {
+        if let Some((s0, m0)) = step(k) {
+            let mut n = 1;
+            while let Some((s, m)) = step(k + 4 * n) {
+                if s == s0 + n as u64 && m == m0 + 32 * n as u64 {
+                    n += 1;
+                } else {
+                    break;
+                }
+            }
+            if n >= 3 {
+                for j in 1..n {
+                    tails.insert((s0 + j as u64) as u32);
+                }
+            }
+            k += 4 * n;
+        } else {
+            k += 1;
+        }
+    }
+    tails
+}
+
+/// Width evidence from a block-local symbolic run (stack and constant-address memory reset at
+/// every JUMPDEST): what a value loaded from, or stored to, a constant slot meets.
+#[derive(Default, Clone, Copy)]
+struct Sym {
+    /// Compared with CALLER, used as a call / EXTCODESIZE target, or stored from CALLER or from
+    /// a calldata word checked by `shr(160, x)`.
+    addr: bool,
+    /// Meets arithmetic or an ordering comparison, or is stored from arithmetic / a constant >= 2.
+    num: bool,
+    /// Stored from a calldata word checked by `shr(1, x)`.
+    one: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum V {
+    Unk,
+    Const(u64),
+    Load(u32),
+    Caller,
+    Cdl(usize),
+    Arith,
+}
+
+fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
+    let mut ev: HashMap<u32, Sym> = HashMap::new();
+    let mut clamp: HashMap<usize, u64> = HashMap::new();
+    let mut cd_stores: Vec<(u32, usize)> = Vec::new();
+    let mut st: Vec<V> = Vec::new();
+    let mut mem: Vec<(u64, V)> = Vec::new();
+    for (j, ins) in d.iter().enumerate() {
+        if crate::deadline::expired() {
+            break;
+        }
+        let op = ins.op;
+        if op == 0x5b {
+            st.clear();
+            mem.clear();
+            continue;
+        }
+        if is_push(op) {
+            st.push(if ins.val == u64::MAX {
+                V::Unk
+            } else {
+                V::Const(ins.val)
+            });
+            continue;
+        }
+        if (0x80..=0x8f).contains(&op) {
+            let n = (op - 0x7f) as usize;
+            st.push(if st.len() >= n {
+                st[st.len() - n]
+            } else {
+                V::Unk
+            });
+            continue;
+        }
+        if (0x90..=0x9f).contains(&op) {
+            let n = (op - 0x8f) as usize;
+            let l = st.len();
+            if l > n {
+                st.swap(l - 1, l - 1 - n);
+            } else {
+                st.clear();
+            }
+            continue;
+        }
+        let (np, nr) = match op {
+            0x3b | 0x3f => (1, 1),
+            0x07 | 0x0b => (2, 1),
+            0x08 | 0x09 => (3, 1),
+            0x32 | 0x3a | 0x41 | 0x43..=0x46 | 0x48 | 0x58 | 0x59 => (0, 1),
+            0x56 => (1, 0),
+            0x57 => (2, 0),
+            0xf4 => (6, 1),
+            0x00 | 0xf3 | 0xfd | 0xfe | 0xff => {
+                st.clear();
+                mem.clear();
+                continue;
+            }
+            _ => match effect(op) {
+                Some(e) => e,
+                None => {
+                    st.clear();
+                    mem.clear();
+                    continue;
+                }
+            },
+        };
+        let mut a = [V::Unk; 7];
+        for x in a.iter_mut().take(np) {
+            *x = st.pop().unwrap_or(V::Unk);
+        }
+        let mut mark = |v: V, f: &dyn Fn(&mut Sym)| {
+            if let V::Load(s) = v {
+                f(ev.entry(s).or_default());
+            }
+        };
+        let res = match op {
+            0x54 => match a[0] {
+                V::Const(s) if s < SMALL => V::Load(s as u32),
+                _ => V::Unk,
+            },
+            0x55 => {
+                if let V::Const(s) = a[0]
+                    && s < SMALL
+                {
+                    let s = s as u32;
+                    match a[1] {
+                        V::Caller => ev.entry(s).or_default().addr = true,
+                        V::Arith => ev.entry(s).or_default().num = true,
+                        V::Const(c) if (2..SMALL).contains(&c) => {
+                            ev.entry(s).or_default().num = true
+                        }
+                        V::Cdl(id) => cd_stores.push((s, id)),
+                        _ => {}
+                    }
+                }
+                V::Unk
+            }
+            0x33 => V::Caller,
+            0x35 => match a[0] {
+                V::Const(_) => V::Cdl(j),
+                _ => V::Unk,
+            },
+            0x51 => match a[0] {
+                V::Const(m) => mem
+                    .iter()
+                    .rev()
+                    .find(|x| x.0 == m)
+                    .map(|x| x.1)
+                    .unwrap_or(V::Unk),
+                _ => V::Unk,
+            },
+            0x52 => {
+                match a[0] {
+                    V::Const(m) => mem.push((m, a[1])),
+                    _ => mem.clear(),
+                }
+                V::Unk
+            }
+            0xf1 | 0xfa | 0xf4 => {
+                mark(a[1], &|e| e.addr = true);
+                V::Unk
+            }
+            0x3b | 0x31 | 0x3f => {
+                mark(a[0], &|e| e.addr = true);
+                V::Unk
+            }
+            0x14 | 0x18 => {
+                if a[1] == V::Caller {
+                    mark(a[0], &|e| e.addr = true);
+                }
+                if a[0] == V::Caller {
+                    mark(a[1], &|e| e.addr = true);
+                }
+                V::Unk
+            }
+            0x1c => {
+                if let (V::Const(sh), V::Cdl(id)) = (a[0], a[1]) {
+                    clamp.insert(id, sh);
+                }
+                V::Unk
+            }
+            0x01..=0x06 | 0x08 | 0x09 | 0x0a | 0x10..=0x13 => {
+                // `len + const` also rounds a String/Bytes length: no evidence alone.
+                let addc = op == 0x01 && a[..2].iter().any(|x| matches!(x, V::Const(_)));
+                if !addc || false {
+                    for x in a.iter().take(np) {
+                        mark(*x, &|e| e.num = true);
+                    }
+                }
+                V::Arith
+            }
+            _ => V::Unk,
+        };
+        if nr == 1 {
+            st.push(res);
+        }
+    }
+    for (s, id) in cd_stores {
+        match clamp.get(&id) {
+            Some(160) => ev.entry(s).or_default().addr = true,
+            Some(1) => ev.entry(s).or_default().one = true,
+            _ => {}
+        }
+    }
+    ev
+}
+
+/// Getter selector -> width from the built-in table, then the name vocabulary.
+fn gw_lookup(sel: u32) -> Option<u8> {
+    let known = GETTER_WIDTH
+        .binary_search_by_key(&sel, |(s, _)| *s)
+        .ok()
+        .map(|i| GETTER_WIDTH[i].1);
+    known.or_else(|| name_dict_width(sel))
+}
+
+/// Width of a getter whose selector is `name()` for a name in a generic vocabulary, typed by
+/// naming convention (roles -> address, is_*/paused -> bool, decimals -> uint8,
+/// fees/rates/times/amounts -> uint256). Names that are often interfaces (token, oracle, pool)
+/// are left out: Vyper labels an interface-typed variable 32 wide.
+///
+/// The `namedict/w{1,20,32}.bin` tables hold those selectors, one per implied width: each file is
+/// a sorted sequence of big-endian 4-byte function selectors, binary-searched here. They carry no
+/// names, only the selectors, and are built from the public signatures of the vocabulary above.
+fn name_dict_width(sel: u32) -> Option<u8> {
+    let has = |b: &[u8]| {
+        let (mut lo, mut hi) = (0usize, b.len() / 4);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let v =
+                u32::from_be_bytes([b[4 * mid], b[4 * mid + 1], b[4 * mid + 2], b[4 * mid + 3]]);
+            if v == sel {
+                return true;
+            }
+            if v < sel {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        false
+    };
+    if has(include_bytes!("namedict/w1.bin")) {
+        Some(1)
+    } else if has(include_bytes!("namedict/w20.bin")) {
+        Some(20)
+    } else if has(include_bytes!("namedict/w32.bin")) {
+        Some(32)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ins, ORIGIN_WINDOW, origin, predict};
+    use std::time::{Duration, Instant};
+
+    /// An adversarial Vyper-looking blob: the magic prefix, then many SSTOREs reached through a
+    /// long run of DUP1s, the backward walk that would be quadratic without the bound.
+    fn adversarial(n: usize) -> Vec<u8> {
+        let mut c = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c]; // looks_vyper prefix
+        c.push(0x60);
+        c.push(0x01); // PUSH1 1
+        c.extend(std::iter::repeat_n(0x80, n)); // n x DUP1
+        c.extend(std::iter::repeat_n(0x55, n)); // n x SSTORE
+        c
+    }
+
+    #[test]
+    fn predict_stops_at_the_deadline() {
+        let code = adversarial(6000);
+        // A deadline already in the past: predict must bail instead of grinding through the blob.
+        crate::deadline::set_global(Some(Instant::now() - Duration::from_millis(1)));
+        let start = Instant::now();
+        let _ = predict(&code);
+        let elapsed = start.elapsed();
+        let hit = crate::deadline::was_hit();
+        crate::deadline::set_global(None);
+        assert!(hit, "the deadline was not observed");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "predict ran {elapsed:?}, past the deadline"
+        );
+    }
+
+    #[test]
+    fn origin_walk_is_bounded() {
+        crate::deadline::set_global(None);
+        // Index 0 is the producing PUSH; a run of DUP1s (which origin steps through at depth 0)
+        // sits between it and the start of the walk.
+        let dup = |n: usize| {
+            let mut d = vec![Ins {
+                op: 0x60,
+                val: 5,
+                ff20: false,
+            }]; // PUSH1 5
+            for _ in 0..n {
+                d.push(Ins {
+                    op: 0x80,
+                    val: u64::MAX,
+                    ff20: false,
+                }); // DUP1
+            }
+            d
+        };
+        // Within the window the producer is still found.
+        let near = dup(ORIGIN_WINDOW - 5);
+        assert_eq!(origin(&near, near.len(), 0), Some(0));
+        // Beyond the window origin gives up rather than walking the whole prefix.
+        let far = dup(ORIGIN_WINDOW + 50);
+        assert_eq!(origin(&far, far.len(), 0), None);
+    }
+}

@@ -1,0 +1,8 @@
+/target
+/benchmark/results.md
+__pycache__/
+/benchmark/out/
+/benchmark/bin/
+/benchmark/.venv/
+/benchmark/rivals/smlxl/target/
+/benchmark/rivals/sevm/package/

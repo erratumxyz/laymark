@@ -1,0 +1,15 @@
+[package]
+name = "sle-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+storage-layout-extractor = { git = "https://github.com/duneanalytics/storage-layout-extractor", rev = "61f31ae42ad43f6e418644b4214154ee44ca5ce0" }
+serde_json = "1"
+hex = "0.4"
+
+[profile.release]
+opt-level = 3
+
+[workspace]
