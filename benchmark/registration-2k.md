@@ -29,7 +29,7 @@ The frame lists are reproducible from the export: the after-the-cutoff list has 
 
 ## Leakage
 
-Dropped, by metadata-stripped runtime code or by chain and address, before any scoring: every contract in laymark's development data (the storage-layout training and holdout sets of every version, the sets built from them, an earlier internal benchmark, the pre-release recompilation sets). That is 4,008 distinct codes and 4,869 addresses; the list has SHA-256 `be49bfe48c80f29213af5bc40378b10da0a4919041f788c02e34a2301a27c71b` (codes) and `9af941b264e77aed661411f4d02c69a08adf474d301d3fe3c313d970b20a1c11` (addresses). A contract that was verified before the cutoff and again after it is dropped as well.
+Dropped, by metadata-stripped runtime code or by chain and address, before any scoring: every contract in laymark's development data (the storage-layout training and holdout sets of every version, the sets built from them, an earlier internal benchmark, the pre-release recompilation sets). That is 3,580 distinct codes and 4,269 addresses; the lists have SHA-256 `f603bdb813c9c0f5b50fcfea4598f2b023e0254bfe06a20655af4fa48b04f9c9` (codes) and `2320f368c5664dadb278081bcaf9c3645cd55842cbfb5b430713cd986d377037` (addresses). A contract that was verified before the cutoff and again after it is dropped as well.
 
 Not dropped, only flagged: a contract whose set of dispatch selectors (PUSH4 values compared by EQ, at least 4) has a Jaccard index of at least 0.8 with that of a development contract. Every table is reported with and without the flagged rows.
 
@@ -85,3 +85,7 @@ Before the first scored run, on the set's labels: an empty answer, and the most 
 ## Reporting
 
 The report gives the old and the new numbers side by side, the size of every slice (total, shipped, flagged), the plain metrics, both intervals, the time ratios and the evmole timeout. The README table is the shipped part of the headline; CI reruns it, or a fixed sample of it listed in the repository if the full run takes more than 40 minutes.
+
+## Amendments
+
+- 2026-12-10, before any scored run: the first version of this file counted 4,008 codes and 4,869 addresses in the development lists. That count wrongly included contracts recompiled under solc 0.9.0 for an exploratory slice, which are benchmark and extension contracts, not development data. The counts and digests above are the corrected ones. Part 1 holds the 1,887 Solidity candidates of the after-the-cutoff frame; its two Vyper candidates are in part 4.
