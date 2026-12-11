@@ -9,13 +9,15 @@ Run after run.sh, for example:
         Gigahorse=benchmark/data/gigahorse.jsonl heimdall-rs=benchmark/out/heimdall.jsonl \
         evmole=benchmark/out/evmole.jsonl
 
-Precision, recall and F1 are per contract over exact (slot, offset, width, kind) tuples, then
-averaged over contracts. Selector overlap is the pre-registered reader and writer Jaccard: for
-each matched variable whose label has a reader or a writer, the mean of the Jaccard index of the
-reader sets and that of the writer sets (two empty sets count as 1), averaged per contract, then
-over contracts. A tool that reports no selectors shows n/a. Speed is the median, p99 (nearest
-rank) and max of wall_ms over every row of the prediction file, and "no answer" counts its rows
-with an error; neither is limited by --slice.
+Precision, recall and F1 here are per contract over exact (slot, offset, width, kind) tuples, then
+averaged over contracts (score.py reports the same measure summed over a slice's variables).
+Selector overlap is the registered reader and writer Jaccard: for each matched variable whose label
+has a reader or a writer, the mean of the Jaccard index of the reader sets and that of the writer
+sets (two empty sets count as 1), averaged per contract, then over contracts. The pooled overlap
+merges a variable's readers and writers into one set before the Jaccard index; it is an extra, not
+part of the registration. A tool that reports no selectors shows n/a. Speed is the median, p99
+(nearest rank) and max of wall_ms over the rows of the chosen slice, and "no answer" counts the rows
+of that slice with an error.
 """
 
 import math
@@ -56,7 +58,12 @@ def contract(truth, pred):
         for k in hit
         if t[k][0] or t[k][1]
     ]
-    return prec, rec, f1, (statistics.mean(rw) if rw else None)
+    pooled = [
+        jaccard(t[k][0] | t[k][1], p[k][0] | p[k][1])
+        for k in hit
+        if t[k][0] or t[k][1]
+    ]
+    return prec, rec, f1, (statistics.mean(rw) if rw else None), (statistics.mean(pooled) if pooled else None)
 
 
 def nearest_rank(xs, q):
@@ -78,9 +85,9 @@ def main():
     rows = [json.loads(line) for line in open(args[0])]
     keep = SLICES[name]
     print(
-        "| Tool | Precision | Recall | F1 | Selector overlap | Median | p99 | Max | No answer |"
+        "| Tool | Precision | Recall | F1 | Selector overlap | Pooled overlap | Median | p99 | Max | No answer |"
     )
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for spec in args[1:]:
         tool, path = spec.split("=", 1)
         by = {p["id"]: p for p in map(json.loads, open(path))}
@@ -95,16 +102,21 @@ def main():
             if keep(r)
         ]
         rw = [x[3] for x in per if x[3] is not None]
-        walls = [p["wall_ms"] for p in by.values() if p.get("wall_ms") is not None]
+        chosen = [by[r["id"]] for r in rows if keep(r) and r["id"] in by]
+        walls = [p["wall_ms"] for p in chosen if p.get("wall_ms") is not None]
         cells = [f"{100 * statistics.mean(x[i] for x in per):.1f}" for i in range(3)]
         cells.append(
             f"{100 * statistics.mean(rw):.1f}" if reports_selectors and rw else "n/a"
+        )
+        pooled = [x[4] for x in per if x[4] is not None]
+        cells.append(
+            f"{100 * statistics.mean(pooled):.1f}" if reports_selectors and pooled else "n/a"
         )
         cells += [
             ms(statistics.median(walls) if walls else None),
             ms(nearest_rank(walls, 0.99)),
             ms(max(walls) if walls else None),
-            str(sum(1 for p in by.values() if p.get("error"))),
+            str(sum(1 for p in chosen if p.get("error"))),
         ]
         print(f"| {tool} | " + " | ".join(cells) + " |")
 

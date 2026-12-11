@@ -7,22 +7,28 @@ per function, so names collide across functions). Its Yul output keeps the raw
 this adapter runs `heimdall decompile --include-yul --skip-resolving` and parses that.
 
 predict(code_hex) -> {"vars": [...], "wall_ms": float, "error": str|None}
-CLI: python3 heimdall_storage.py in.jsonl out.jsonl [--jobs N]
+CLI: python3 heimdall_storage.py in.jsonl out.jsonl [--jobs N] [--timeout S] [--max-rss-mb MB]
+(the memory ceiling reads `ps`; --max-rss-mb 0 turns it off)
+
+A contract gets a time ceiling (60 s) and a memory ceiling (2 GB of resident memory, checked every
+tenth of a second after the first half second). heimdall-rs can grow past 7 GB on a contract it does not
+finish, so a run that reaches either ceiling is stopped and reported as an error ("timeout" or
+"memory"), which the scorer counts as an empty answer.
 """
 import argparse
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
+import threading
+import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEIMDALL = os.environ.get("HEIMDALL_BIN", os.path.join(HERE, "bin", "heimdall"))
-NONET_PROFILE = os.path.join(HERE, "nonet.sb")  # macOS sandbox profile: (deny network*)
 
 # ---------------------------------------------------------------- Yul expression parser
 
@@ -340,31 +346,27 @@ def collect_to_vars(col):
 
 # ---------------------------------------------------------------- heimdall runner
 
-_SANDBOX = None
+def _rss_mb(pid):
+    """Resident memory of a process in MB, 0 when it cannot be read (it has just exited)."""
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.split()
+        return int(out[0]) / 1024.0 if out else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
 
 
-def _sandbox_prefix():
-    """Run heimdall with no network (it looks up signatures otherwise): a sandbox profile on
-    macOS, a new network namespace on Linux. Without either it runs as is, and says so once."""
-    global _SANDBOX
-    if _SANDBOX is None:
-        _SANDBOX = []
-        for prefix in (["sandbox-exec", "-f", NONET_PROFILE], ["unshare", "-rn"]):
-            if not shutil.which(prefix[0]):
-                continue
-            try:
-                if subprocess.run(prefix + ["true"], capture_output=True, timeout=10).returncode == 0:
-                    _SANDBOX = prefix
-                    break
-            except Exception:  # noqa: BLE001
-                pass
-        if not _SANDBOX:
-            print("heimdall_storage: no network sandbox available, running heimdall with network",
-                  file=sys.stderr)
-    return _SANDBOX
+def _watch(proc, limit_mb, stop, hit):
+    """Kill proc once its resident memory passes limit_mb."""
+    if stop.wait(0.5):
+        return
+    while not stop.wait(0.1):
+        if proc.poll() is None and _rss_mb(proc.pid) > limit_mb:
+            hit.set()
+            proc.kill()
+            return
 
 
-def predict(code_hex, timeout_s=60.0, heimdall_timeout_ms=55000):
+def predict(code_hex, timeout_s=60.0, heimdall_timeout_ms=55000, max_rss_mb=2048):
     t0 = time.perf_counter()
     err, vars_ = None, []
     tmp = tempfile.mkdtemp(prefix="heimdall_")
@@ -375,18 +377,36 @@ def predict(code_hex, timeout_s=60.0, heimdall_timeout_ms=55000):
         if not code:
             raise ValueError("empty bytecode")
         env = dict(os.environ, HOME=tmp)
-        cmd = _sandbox_prefix() + [
+        cmd = [
             HEIMDALL, "decompile", "0x" + code, "--include-yul", "--skip-resolving", "-d",
             "--color", "never", "-q", "-t", str(heimdall_timeout_ms), "-o", os.path.join(tmp, "out"),
         ]
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, env=env, cwd=tmp)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=tmp)
+        stop, hit = threading.Event(), threading.Event()
+        watcher = threading.Thread(target=_watch, args=(p, max_rss_mb, stop, hit), daemon=True)
+        if max_rss_mb > 0:
+            watcher.start()
+        try:
+            stdout, stderr = p.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise
+        finally:
+            stop.set()
+            if watcher.is_alive():
+                watcher.join()
+        if hit.is_set():
+            raise MemoryError("memory")
         yul = os.path.join(tmp, "out", "decompiled.yul")
         if not os.path.exists(yul):
-            raise RuntimeError("heimdall produced no output (rc=%s): %s" % (p.returncode, (p.stderr or p.stdout)[-300:]))
+            raise RuntimeError("heimdall produced no output (rc=%s): %s" % (p.returncode, (stderr or stdout)[-300:]))
         with open(yul) as f:
             vars_ = collect_to_vars(analyze_yul(f.read()))
     except subprocess.TimeoutExpired:
         err = "timeout"
+    except MemoryError:
+        err = "memory"
     except Exception as ex:  # noqa: BLE001
         err = "%s: %s" % (type(ex).__name__, ex)
     finally:
@@ -400,11 +420,14 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--timeout", type=float, default=60.0)
+    ap.add_argument("--max-rss-mb", type=int, default=2048)
     a = ap.parse_args()
-    rows = [json.loads(l) for l in open(a.inp) if l.strip()]
+    if a.max_rss_mb > 0 and not shutil.which("ps"):
+        sys.exit("heimdall_storage: `ps` is needed to enforce the memory ceiling; install it or pass --max-rss-mb 0")
+    rows = [json.loads(line) for line in open(a.inp) if line.strip()]
 
     def work(r):
-        res = predict(r["code"], a.timeout)
+        res = predict(r["code"], a.timeout, max_rss_mb=a.max_rss_mb)
         return {"id": r.get("id"), **res}
 
     with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex, open(a.out, "w") as fo:

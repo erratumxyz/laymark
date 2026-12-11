@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuild data/gigahorse.jsonl: build Gigahorse 96a8bb7 from source in Docker, run the storage
 # client on every benchmark contract, and convert its output. Needs Docker with 6 GB of memory.
-# Takes about two hours. The stage times it logs are what data/gigahorse.jsonl records; set
+# Takes about five hours on an Apple M4. The stage times it logs are what data/gigahorse.jsonl records; set
 # REF_PREDS to a laymark prediction file from the same machine to refresh ref_wall_ms.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,5 +33,5 @@ docker run --rm -u 0 --entrypoint bash -v "$work:/work" \
   "sed -i 's/-O3 /-O1 /' /usr/local/bin/souffle-compile.py && \
    $G/gigahorse.py -C $G/clients/storage_layout.dl -T 60 -j 2 -w /work/run --cache_dir /work/cache /work/hex" \
   | tee "$work/run.log"
-python3 "$here/collect.py" "$bench/data/holdout.jsonl" "$work/run" "$work/run.log" "$work/gigahorse.jsonl"
+python3 "$here/collect.py" "$bench/data/holdout.jsonl" "$work/run" "$work/run.log" "$work/gigahorse.jsonl" ${REF_PREDS:+"$REF_PREDS"}
 echo "wrote $work/gigahorse.jsonl"

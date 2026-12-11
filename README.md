@@ -166,7 +166,7 @@ wait
 cat part.??.out > layouts.jsonl                     # line N answers line N of codes.txt
 ```
 
-Measured on an Apple M4 (4 performance and 6 efficiency cores) over the 371 contracts of the benchmark set (`benchmark/data/holdout.jsonl`), RPC reads not included: one `--serve` process does about 49 contracts a second at the default 40 ms budget (7.6 s for the set), and about 12 a second with `--steps 100000000` (30.5 s), the setting that cuts none of them short. Eight processes finished the set in 1.4 s at the default budget and in 8.0 s at 100 million steps. The split gives each process the same number of lines, not the same amount of work, so a few big contracts in one part set the finish time and the speedup is less than linear.
+Measured on an Apple M4 (4 performance and 6 efficiency cores) over the 371 contracts of the first benchmark set (`benchmark/data/first/holdout.jsonl`), RPC reads not included: one `--serve` process does about 49 contracts a second at the default 40 ms budget (7.6 s for the set), and about 12 a second with `--steps 100000000` (30.5 s), the setting that cuts none of them short. Eight processes finished the set in 1.4 s at the default budget and in 8.0 s at 100 million steps. The split gives each process the same number of lines, not the same amount of work, so a few big contracts in one part set the finish time and the speedup is less than linear.
 
 ### Repeatable runs
 
@@ -178,7 +178,7 @@ For a backfill that has to give the same bytes every time, count work instead of
 laymark --serve --steps 100000000 < codes.txt
 ```
 
-`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction, and counts them the same on any machine. The same bytecode with the same N gives the same output, byte for byte, on any run and any machine. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 benchmark contracts, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so `--serve`'s default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and 40 ms (the `--serve` default) leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
+`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction, and counts them the same on any machine. The same bytecode with the same N gives the same output, byte for byte, on any run and any machine. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 contracts of the first benchmark set, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so `--serve`'s default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and 40 ms (the `--serve` default) leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
 
 ### As a library
 
@@ -253,29 +253,53 @@ Because the endpoint can come from an untrusted caller, both `--rpc` and `storag
 
 ## How accurate is it
 
-We tested laymark on 262 contracts verified on Sourcify between 8 and 10 December 2026, deployed across 13 chains, none sharing runtime code with the data laymark was built on. Each is labelled with the compiler's own storage layout (struct members, static-array elements and ERC-7201 namespaces expanded), keeping the variables an external function reads or writes. The score weights each true variable by how rare it is across the set: it is the weight of the variables found exactly (slot, offset, width and kind all right) over the weight of all true variables, with every wrong extra charged as a full variable. Each rival runs at its latest release (its latest commit for Gigahorse, which has no release) with the settings that score best for it; see [benchmark/rivals](benchmark/rivals/README.md). Time is the median per contract, relative to laymark on the same machine.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-dark.svg">
+    <img src="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-light.svg" alt="Bar chart of storage-layout scores with 95% intervals: laymark 93.3 (91.7 to 94.6); Gigahorse 79.5 (74.4 to 84.4); heimdall-rs 69.9 (63.9 to 76.1); evmole 68.5 (63.3 to 73.9). Median time per contract, relative to laymark at 17 ms: Gigahorse 230x, heimdall-rs 13x, evmole 0.59x." width="600">
+  </picture>
+</p>
+
+We tested laymark on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains. Most are from the last days of the window: 1,119 of the 1,490 were verified on 8 to 10 December, 182 come from a pool built with the newest compilers (3 to 8 December), and 189 are fillers from 1 November to 3 December. Each is labelled with the compiler's own storage layout, keeping the variables an external function reads or writes. Struct members, static-array elements and ERC-7201 namespaces (a struct kept at a hashed slot, as upgradeable contracts do) are expanded.
+
+Three sets appear in this section. The table scores the 1,490 headline contracts whose sources carry an open licence, the only ones this repository can ship. [benchmark/REPORT.md](benchmark/REPORT.md) also scores the full headline set of 1,724 and, with the namespaced extras and the Vyper contracts, all 1,788; those runs change the rarity weights and the scores, because the open-licence contracts are the easier ones: every tool scores higher on the shipped headline (laymark 93.3 against 91.3 on the full one), while laymark's lead over Gigahorse is about the same (13.8 points against 13.5). On each slice the order of the four tools is the same in the shipped and the full runs.
+
+Each rival runs at its latest release (its latest commit for Gigahorse, which has no release) through an adapter we wrote; [benchmark/rivals](benchmark/rivals/README.md) lists every option, and evmole has no storage options to set. Time is the median per contract, relative to laymark on the same machine. laymark and evmole are timed over a pipe from request to answer, evmole through a Python process, which adds its call overhead; in a back-to-back pass over the shipped contracts, evmole's storage pass in process through its Rust crate takes 9.9 ms against 10.1 ms through Python and laymark's 16.4 ms. heimdall-rs starts a process for every contract. Gigahorse ran for hours beside other work, so its ratio is an upper bound. The time ratios also move with the machine's load: across our reruns heimdall-rs read 11x to 14x and evmole 0.59x to 0.62x.
 
 <!-- benchmark:start -->
-| Tool | Version | Score (%) | 95% CI | Time (relative) |
+| Tool | Version | Score | 95% CI | Time (relative) |
 | --- | --- | ---: | ---: | ---: |
-| laymark | 0.1.0 | 93.6 | 91.1, 95.8 | 1.00x |
-| Gigahorse | 96a8bb7 | 80.1 | 76.1, 83.8 | 376.91x |
-| heimdall-rs | 0.9.3 | 69.9 | 65.2, 74.3 | 81.85x |
-| evmole | 0.10.1 | 68.1 | 63.5, 72.8 | 0.57x |
-| laymark minus Gigahorse | | 13.5 | 9.9, 17.2 | |
+| laymark | 0.1.0 | 93.3 | 91.7, 94.6 | 1.00x |
+| Gigahorse | 96a8bb7 | 79.5 | 74.4, 84.4 | 230x |
+| heimdall-rs | 0.9.3 | 69.9 | 63.9, 76.1 | 13x |
+| evmole | 0.10.1 | 68.5 | 63.3, 73.9 | 0.59x |
+| laymark minus Gigahorse | | 13.8 | 9.7, 18.3 | |
 <!-- benchmark:end -->
 
-The Gigahorse row is scored from predictions shipped in `benchmark/data/gigahorse.jsonl`, because Gigahorse needs Docker and hours to run; its time ratio is the one measured when they were made, and `benchmark/rivals/gigahorse/run.sh` rebuilds them from source. evmole is the one rival faster than laymark (0.57x); the table shows it.
+The score is not the percent of variables found. Each true variable weighs by how rare it is across the set (1 over the number of contracts that hold the same slot, offset, width and kind). A contract's score is the weight found exactly, over the weight of all its true variables plus 1 for every wrong extra variable the tool reports; the table is the mean over contracts, so a tool that guesses too much loses points. Counting every variable the same, per-variable precision and recall (a variable is right when slot, offset, width and kind all match) are below. On the headline the plain measure orders the tools the same way as the score (by F1: laymark 95.6, Gigahorse 90.3, heimdall-rs 86.5, evmole 83.8). laymark has the highest recall (96.5) and F1, but not the highest precision: Gigahorse has 95.4 against laymark's 94.8. Within two slices it does reorder the rivals: legacy (rivals by score: Gigahorse 82.1, evmole 78.1, heimdall-rs 74.3; by F1: evmole 93.2, Gigahorse 92.7, heimdall-rs 89.7); ERC-7201 namespaced (rivals by score: Gigahorse 42.5, heimdall-rs 40.5, evmole 40.3; by F1: Gigahorse 89.4, evmole 84.6, heimdall-rs 78.2). laymark is first by both measures in each.
+
+<!-- plain:start -->
+| Tool | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: |
+| laymark | 94.8 | 96.5 | 95.6 |
+| Gigahorse | 95.4 | 85.7 | 90.3 |
+| heimdall-rs | 93.8 | 80.2 | 86.5 |
+| evmole | 79.2 | 89.0 | 83.8 |
+<!-- plain:end -->
+
+None of the 1,490 shares runtime code with the data laymark was built on. 278 of them do share at least 80% of their function selectors with a contract in that data (forks and clones), and the table without those 278 reads laymark 92.5, Gigahorse 76.1, heimdall-rs 65.9 and evmole 65.5. The registered regime-balanced headline (the mean of the legacy and via-IR slice scores, so the larger regime does not decide it) reads laymark 92.4, Gigahorse 78.0, heimdall-rs 67.2, evmole 62.8. The design and metrics were written before the run and are committed in this repository ([benchmark/registration-2k.md](benchmark/registration-2k.md); an earlier benchmark's [PREREGISTRATION.md](benchmark/PREREGISTRATION.md) and [EXTENSION-PREREGISTRATION.md](benchmark/EXTENSION-PREREGISTRATION.md) stay as they were). The intervals are cluster bootstraps: contracts whose selectors overlap by 0.8 or more resample together, so near-duplicates do not shrink them. Resampling clusters moves laymark's interval from (92.2, 94.3) to (91.7, 94.6) and its lead over Gigahorse from (11.9, 15.6) to (9.7, 18.3); it widens them, and no conclusion changes.
 
 Where it leads, and where it does not:
 
-- It leads every rival on the headline set, and on the legacy, via-IR and namespaced slices (over Gigahorse by 9.8, 14.9 and 29.3 points).
-- On the newest solc releases the picture is honest: on 136 contracts built with solc 0.8.32 and 0.8.36 to 0.8.39, laymark and Gigahorse are level (a lead of 3.8 points, interval -1.0 to 8.4), so a lead over Gigahorse there is not established. Against evmole on the same rows laymark leads by 22.3 points (15.6, 29.1). A pre-registered extension of 198 more newer-compiler contracts ([benchmark/data/extension](benchmark/data/extension)) keeps laymark 20.9 points ahead of evmole across 334 pooled rows (17.1, 24.9); that extension compares against evmole only, since Gigahorse's benchmark build would not rebuild here, so its registered Gigahorse comparison went unrun.
-- The selectors it lists are a secondary output, about level with evmole (87.2 against 86.1 on reader and writer overlap). On packed slots a write is sometimes credited to the neighbouring field.
-- Vyper scores 58.6, below the Solidity numbers, on a census of recent Vyper contracts whose sources are not open-licensed and so are not in this repository, so that figure is not reproducible from here.
-- In the full 318-contract headline benchmark, 29 contracts share at least 80% of their function selectors with a contract laymark was developed on (none shares runtime code). Dropping those 29, the lead over Gigahorse is 14.6 points (11.0, 18.1), up from 13.1 on the full set. The 262 contracts shipped in this repository lead by 13.5.
+- On the headline it leads every rival: 13.8 points over Gigahorse (interval 9.7 to 18.3), 23.4 over heimdall-rs and 24.8 over evmole.
+- Against Gigahorse by slice (points, with whether the interval clears zero): legacy (solc's older pipeline) 12.7 (leads), via-IR (its newer one, through an intermediate representation) 16.1 (leads), ERC-7201 namespaced 31.0 (leads). On the legacy slice evmole scores 78.1, above heimdall-rs (74.3) and below Gigahorse (82.1).
+- On the newest solc releases, 335 contracts built with solc 0.8.32 and 0.8.36 to 0.8.39 (releases absent from laymark's original development data), laymark leads Gigahorse: 11.3 points (interval 6.3 to 18.7); against evmole 25.0 points (interval 20.2 to 32.4).
+- The selectors it lists are a secondary output, about level with evmole: 88.7 against 87.8 on reader and writer overlap, and 92.9 against 92.6 when each variable's readers and writers are pooled into one set (a variant we added after the registration). On packed slots a write is sometimes credited to the neighbouring field.
+- evmole is the one rival faster than laymark: 0.59x laymark's median time in the table, and 9.9 ms in process against laymark's 16.4 ms. laymark is about 13x faster than heimdall-rs and up to about 230x faster than Gigahorse, which ran beside other work.
+- Vyper scores 60.0 on 41 contracts (the rivals score 2.5 or less), below the Solidity numbers. Those contracts' sources are not open-licensed, so none ship here and that figure cannot be reproduced from this repository.
+- Three counts are small: ERC-7201 namespaced has 119 shipped contracts (170 in the full set, against a registered minimum of 200) and laymark scores 73.5 there; Vyper has 41 contracts, none shipped (the registration calls under 100 rough); and the shipped headline is 1,490 against a registered minimum of 1,500. Treat those figures as rough.
 
-[benchmark/REPORT.md](benchmark/REPORT.md) has every slice, every rival, the full set, precision and recall, and the rows that licensing keeps out of this repository.
+The Gigahorse row is scored from predictions shipped in `benchmark/data` (Gigahorse needs Docker and several hours, so its predictions ship; laymark, evmole and heimdall-rs run live). [benchmark/REPORT.md](benchmark/REPORT.md) has every slice, every rival, the full set, the plain metrics, the near-duplicate runs and the speed tables.
 
 ### Reproduce the table
 
@@ -285,7 +309,7 @@ cd laymark
 bash benchmark/run.sh && python3 benchmark/check.py
 ```
 
-You need `rustup` (the first build fetches the toolchain pinned in `rust-toolchain.toml`), Python 3.10 or newer with `venv` (`python3-venv` on Debian and Ubuntu), `curl`, `shasum`, and network access to fetch evmole and heimdall-rs once. On Linux, heimdall-rs runs offline under `unshare -rn`. A run takes about 15 minutes on an Apple M4, peaks around 7 GB (heimdall-rs on its slowest contract), and leaves about 300 MB of build output. `check.py` passes when every score and interval end is within 1 point of the table and every time ratio is at most twice the table's and on the same side of 1x; the wall-clock budget means a rerun can move the headline by about 0.3 points.
+You need `rustup` (the first build fetches the toolchain pinned in `rust-toolchain.toml`), Python 3.10 or newer with `venv` (`python3-venv` on Debian and Ubuntu), `curl`, `shasum`, and network access to fetch evmole and heimdall-rs once. `run.sh` runs laymark, evmole and heimdall-rs on every shipped contract and scores them with Gigahorse's shipped predictions. A run takes about 8 minutes on an Apple M4, the build and downloads of a first run included, peaks around 2.4 GB of memory (heimdall-rs, which is stopped at 2 GB on the 2 contracts it cannot finish), and leaves about 310 MB of build output. `check.py` passes when every score and interval end is within 1 point of the tables and every time ratio is at most twice the table's and on the same side of 1x; the benchmark runs `--serve`, whose wall-clock budget is 40 ms (a single CLI or MCP lookup defaults to 2000 ms), so a rerun can move the headline a little (two runs on a quiet machine read 93.3 and 93.3 on the headline here, and one on a loaded machine 93.4).
 
 ## Licence
 

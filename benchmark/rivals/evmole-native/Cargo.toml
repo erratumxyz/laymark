@@ -1,0 +1,18 @@
+[package]
+name = "evmole-time"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+evmole = "=0.10.1"
+serde_json = "1"
+hex = "0.4"
+
+# evmole's own release profile, which its PyPI wheel is built with: a dependency's profile is ignored.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]
