@@ -1,0 +1,3 @@
+# Text files keep LF on every platform. The tests compare fixtures byte for byte, and a Windows checkout
+# would otherwise turn them into CRLF.
+* text=auto eol=lf
