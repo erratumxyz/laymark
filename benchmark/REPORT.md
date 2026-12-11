@@ -32,7 +32,7 @@ In the "No reachable variable" column, part 1's 313 is 312 contracts with no var
 
 **Runtime code and near-duplicates.** No contract shares runtime code (compared with the metadata stripped) or an address with laymark's development data: 205 candidates were dropped for it before scoring. That is not the same as being unrelated. 313 of the 1,788 labelled contracts, 279 of the 1,509 shipped, have at least 80% of their dispatch selectors in common with some contract of the development data (Jaccard index of the PUSH4 selector sets, at least 4 selectors each): forks, clones and redeployments with small changes. They are kept in every table and flagged; "Headline without near-duplicates" drops them.
 
-| Slice | Labelled | Shipped | Near-duplicates of development data |
+| Slice | Labelled | Shipped | Near-duplicates (labelled) |
 | --- | ---: | ---: | ---: |
 | Headline | 1,724 | 1,490 | 312 |
 | Legacy pipeline | 1,160 | 1,024 | 262 |
