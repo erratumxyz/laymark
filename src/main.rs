@@ -8,7 +8,7 @@ mod analyze;
 mod mcp;
 mod rpc;
 
-use analyze::{Answer, Chain, Surface, analyze, short_slot};
+use analyze::{Answer, Chain, SINGLE_BUDGET_MS, Surface, analyze, short_slot};
 
 const HELP: &str = "\
 Recover the storage layout of an EVM contract from its runtime bytecode.
@@ -28,7 +28,8 @@ Options:
       --block <BLOCK>    block for --rpc: a number or a tag (default: latest)
       --follow-proxy     with --rpc, if <ADDRESS> is a proxy, read its implementation and
                          analyse that
-      --budget-ms <MS>   analysis budget per contract in milliseconds (default: 40)
+      --budget-ms <MS>   analysis budget per contract in milliseconds (default: 2000; 40 with
+                         --serve)
       --steps <N>        a budget counted in steps of work (about one per EVM instruction)
                          instead of time: the same code and the same N give the same output
                          on any machine
@@ -38,6 +39,10 @@ Options:
 
 Commands:
   mcp  run as a Model Context Protocol server on stdio
+
+Budget: a contract analysed on its own (code or an address, here or over MCP) gets 2000 ms
+unless --budget-ms or --steps says otherwise. --serve gets 40 ms per contract unless one of
+them is given, so a bulk run stays fast.
 
 Notes (a proxy, no storage found, a budget that ran out) go to stderr. Exit status: 0 on
 success, 2 on bad input or no code.
@@ -55,8 +60,14 @@ struct Args {
 }
 
 impl Args {
+    /// The analysis options: the flags if given, else the default of the mode (`--serve` keeps the
+    /// library's short budget; one contract on its own gets `SINGLE_BUDGET_MS`).
     fn options(&self) -> Options {
-        let o = Options::new();
+        let o = if self.serve {
+            Options::new()
+        } else {
+            Options::new().with_budget_ms(SINGLE_BUDGET_MS)
+        };
         match (self.steps, self.budget_ms) {
             (Some(n), _) => o.with_steps(n),
             (None, Some(ms)) => o.with_budget_ms(ms),
@@ -75,6 +86,10 @@ fn positive(flag: &str, it: &mut impl Iterator<Item = String>) -> Result<u64, St
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
+    parse_from(std::env::args().skip(1))
+}
+
+fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String> {
     let mut a = Args {
         input: None,
         table: false,
@@ -85,7 +100,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         budget_ms: None,
         steps: None,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
@@ -227,10 +242,10 @@ fn serve(opts: &Options) {
 }
 
 fn budget_text(a: &Args) -> String {
-    match (a.steps, a.budget_ms) {
-        (Some(n), _) => format!("{n}-step"),
-        (None, Some(ms)) => format!("{ms} ms"),
-        (None, None) => format!("{} ms", Options::default().budget_ms),
+    let o = a.options();
+    match o.steps {
+        Some(n) => format!("{n}-step"),
+        None => format!("{} ms", o.budget_ms),
     }
 }
 
@@ -298,5 +313,45 @@ fn main() -> ExitCode {
             eprintln!("laymark: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(args: &[&str]) -> Options {
+        parse_from(args.iter().map(|s| s.to_string()))
+            .unwrap()
+            .unwrap()
+            .options()
+    }
+
+    #[test]
+    fn one_contract_on_its_own_gets_two_seconds() {
+        assert_eq!(options(&["0x00"]).budget_ms, 2000);
+        assert_eq!(options(&["--table", "@code.hex"]).budget_ms, 2000);
+        assert_eq!(options(&["--rpc", "http://x", "0xabc"]).budget_ms, 2000);
+        assert_eq!(options(&["0x00"]).steps, None);
+    }
+
+    #[test]
+    fn serve_keeps_the_library_default() {
+        assert_eq!(options(&["--serve"]).budget_ms, 40);
+        assert_eq!(options(&["--serve"]), Options::new());
+    }
+
+    #[test]
+    fn the_flags_override_either_default() {
+        assert_eq!(options(&["--budget-ms", "40", "0x00"]).budget_ms, 40);
+        assert_eq!(options(&["--serve", "--budget-ms", "3000"]).budget_ms, 3000);
+        assert_eq!(options(&["--steps", "7", "0x00"]).steps, Some(7));
+        assert_eq!(options(&["--serve", "--steps", "7"]).steps, Some(7));
+    }
+
+    #[test]
+    fn the_help_states_both_defaults() {
+        assert!(HELP.contains("gets 2000 ms"), "{HELP}");
+        assert!(HELP.contains("--serve gets 40 ms"), "{HELP}");
     }
 }

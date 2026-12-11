@@ -62,6 +62,12 @@ impl Surface {
 /// How many proxies in a row `follow` walks through.
 const MAX_HOPS: usize = 3;
 
+/// The budget for a contract analysed on its own: the command line given code or an address, and
+/// the MCP server. Someone is waiting for that one answer, and 2 s lets all but a few large
+/// contracts finish (the 40 ms of `--serve` and the library cuts short about half of a typical
+/// set). Bulk runs (`--serve`) keep the shorter budget.
+pub const SINGLE_BUDGET_MS: u64 = 2000;
+
 /// `implementation()`, the question a beacon answers. The library keeps its own copy for
 /// recognising the call in code; this copy is checked by the test below, the library's by its own.
 const BEACON_SELECTOR: [u8; 4] = [0x5c, 0x60, 0xda, 0x1b];

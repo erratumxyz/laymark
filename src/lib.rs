@@ -152,7 +152,8 @@ pub struct Options {
 }
 
 impl Options {
-    /// The defaults: a 40 ms budget.
+    /// The defaults: a 40 ms budget, which keeps a bulk run fast. The command line analysing one
+    /// contract on its own, and the MCP server, use 2000 ms; set it here with `with_budget_ms`.
     pub fn new() -> Self {
         Options {
             budget_ms: 40,

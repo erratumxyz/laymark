@@ -65,6 +65,8 @@ $ laymark @examples/Packed.hex
 
 It reads packed variables (each field with its own offset and width), mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines. It also lists the selectors that read and write each variable. It will not invent variable names or reach inside a mapping to recover a struct. Vyper works too, at lower accuracy and without selectors.
 
+A contract analysed on its own (on the command line, as code or an address, or through the MCP server) gets a 2000 ms budget, enough for all but a few large contracts to finish. `--serve` and the library get 40 ms, so a bulk run stays fast; the benchmark below runs `laymark --serve`, so it is measured at 40 ms. `--budget-ms` (`budget_ms` in MCP) sets either one.
+
 `laymark --help` has the rest.
 
 ### An empty answer always says why
@@ -77,7 +79,7 @@ An empty list is never silent. laymark writes what you need to know to stderr, s
 | An address with no code (a wallet, or a contract that was never deployed or has self-destructed) | `no code at 0x…: it is a wallet …` | 2 |
 | A proxy, or an EIP-7702 wallet | where the implementation is, and how to follow it (next section) | 0, or 2 for a 7702 wallet |
 | A contract with code but no storage variables | `no storage variables found` | 0 |
-| A contract the budget cut short | `the analysis hit its 40 ms budget before it finished, so the layout may be incomplete` | 0 |
+| A contract the budget cut short | `the analysis hit its 2000 ms budget before it finished, so the layout may be incomplete` | 0 |
 
 ### Proxies
 
@@ -90,7 +92,7 @@ $ laymark --rpc https://ethereum-rpc.publicnode.com 0xA0b86991c6218b36c1d19D4a2e
 []
 laymark: looks like an OpenZeppelin (pre-EIP-1967) proxy; implementation 0x43506849d7c04f9138d1a2050bbf3a0c054402dd; rerun on it or pass --follow-proxy
 
-$ laymark --table --follow-proxy --budget-ms 2000 --rpc https://ethereum-rpc.publicnode.com 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
+$ laymark --table --follow-proxy --rpc https://ethereum-rpc.publicnode.com 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
 slot  offset  width  kind       readers  writers
 0x0        0     20  scalar           6        2
 0x1        0     20  scalar          21        3
@@ -168,7 +170,7 @@ Measured on an Apple M4 (4 performance and 6 efficiency cores) over the 371 cont
 
 ### Repeatable runs
 
-By default the budget is wall-clock time (40 ms a contract, `--budget-ms`), so a slower or busier machine gets less done in the same time, and two runs can differ on contracts big enough to use it up. When that happens the answer says so (`truncated`, or the stderr line), and a larger budget finds more. The budget is also shared out between the functions of a contract, so a flag can mean that one function used up its share while the rest of the budget was still unspent; the flag errs toward warning.
+By default the budget is wall-clock time (2000 ms for a contract on its own, 40 ms a contract under `--serve`; `--budget-ms` sets either), so a slower or busier machine gets less done in the same time, and two runs can differ on contracts big enough to use it up. When that happens the answer says so (`truncated`, or the stderr line), and a larger budget finds more. The budget is also shared out between the functions of a contract, so a flag can mean that one function used up its share while the rest of the budget was still unspent; the flag errs toward warning.
 
 For a backfill that has to give the same bytes every time, count work instead of time:
 
@@ -176,7 +178,7 @@ For a backfill that has to give the same bytes every time, count work instead of
 laymark --serve --steps 100000000 < codes.txt
 ```
 
-`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction, and counts them the same on any machine. The same bytecode with the same N gives the same output, byte for byte, on any run and any machine. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 benchmark contracts, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so the default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and the default 40 ms leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
+`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction, and counts them the same on any machine. The same bytecode with the same N gives the same output, byte for byte, on any run and any machine. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 benchmark contracts, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so `--serve`'s default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and 40 ms (the `--serve` default) leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
 
 ### As a library
 
@@ -198,7 +200,7 @@ if let Some(proxy) = laymark::detect_proxy(&code) {
 }
 ```
 
-`recover_with` takes `Options::new().with_budget_ms(100)` or `.with_steps(n)`. Truncation is a flag on the returned `Layout`, not an error. The crate builds the command line, its RPC client and the MCP server under the default `cli` feature; a library user turns them off with `default-features = false` and keeps none of `ureq` or its TLS stack.
+`recover` budgets 40 ms, as `--serve` does; `recover_with` takes `Options::new().with_budget_ms(2000)` (what the command line gives one contract) or `.with_steps(n)`. Truncation is a flag on the returned `Layout`, not an error. The crate builds the command line, its RPC client and the MCP server under the default `cli` feature; a library user turns them off with `default-features = false` and keeps none of `ureq` or its TLS stack.
 
 ### Use from an agent
 
@@ -221,8 +223,8 @@ It serves two tools:
 
 | Tool | Arguments |
 | --- | --- |
-| `storage_layout` | `bytecode` (runtime bytecode as hex); `budget_ms` (1 to 10000, default 40) |
-| `storage_layout_at` | `rpc_url`, `address`; `block` (a number or a tag, default `latest`); `budget_ms` (1 to 10000, default 40); `follow_proxy` (read a proxy's implementation and analyse that, default `false`) |
+| `storage_layout` | `bytecode` (runtime bytecode as hex); `budget_ms` (1 to 10000, default 2000) |
+| `storage_layout_at` | `rpc_url`, `address`; `block` (a number or a tag, default `latest`); `budget_ms` (1 to 10000, default 2000); `follow_proxy` (read a proxy's implementation and analyse that, default `false`) |
 
 A call, and what comes back:
 

@@ -45,3 +45,11 @@ contract Uups {
     function proxiableUUID() external pure returns (bytes32) { return IMPL_SLOT; }
 }
 ```
+
+`needs_long_budget.hex` is deployed code: the contract at
+`0x8a29c04c8137c108a98340d2934bd13c867d68bb` on Optimism, read with `eth_getCode` on 2026-12-11
+(solc 0.8.34, optimizer on, 12,307 bytes, 10 variables). The analysis takes about 0.2 s in a release
+build, but the budget is shared out between functions, so it takes several seconds of budget to clear
+the `truncated` flag (more than 3 s in a release build, more than 20 s in a debug build). Neither the
+40 ms nor the 2000 ms default finishes it, so the command line and MCP budget tests in
+`tests/proxy.rs` use it to read which budget was used from the note it prints.
