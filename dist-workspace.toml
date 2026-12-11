@@ -27,6 +27,9 @@ publish-jobs = []
 # from the tagged commit, uploads them to that draft and publishes it.
 create-release = false
 
+# Dry run only, not for main: build every archive on a pull request and upload it to the workflow run.
+pr-run-mode = "upload"
+
 [dist.github-action-commits]
 "actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803" # v6
 "actions/download-artifact" = "9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8
