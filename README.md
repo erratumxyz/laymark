@@ -23,10 +23,10 @@ A storage layout is what an indexer reads, what a fork test overrides, what an u
 
 ## Install
 
-Prebuilt binaries for macOS (Apple silicon and Intel) and Linux (x86_64) are on the [releases page](https://github.com/erratumxyz/laymark/releases/latest). Download the archive for your machine and `SHA256SUMS`, check it, and put `laymark` on your `PATH`:
+Prebuilt binaries for macOS (Apple silicon and Intel) and Linux (x86_64) are on the [releases page](https://github.com/erratumxyz/laymark/releases/latest). Download the archive for your machine and `sha256.sum`, check it, and put `laymark` on your `PATH`:
 
 ```sh
-shasum -a 256 -c --ignore-missing SHA256SUMS
+shasum -a 256 -c --ignore-missing sha256.sum
 tar -xJf laymark-aarch64-apple-darwin.tar.xz
 sudo install laymark-aarch64-apple-darwin/laymark /usr/local/bin/
 laymark --version

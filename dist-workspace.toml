@@ -7,20 +7,25 @@ members = ["cargo:."]
 cargo-dist-version = "0.34.0"
 # CI backends to support
 ci = "github"
-# The installers to generate for each app
-installers = ["shell", "npm", "homebrew"]
+# The installers to generate for each app. Only the shell installer for now: the npm and Homebrew ones
+# have nowhere to be published yet (see publish-jobs below).
+installers = ["shell"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Where to host releases
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
-# A GitHub repo to push Homebrew formulas to
-tap = "erratumxyz/homebrew-tap"
-# Publish jobs to run in CI
-publish-jobs = ["homebrew", "npm"]
+# Publish jobs to run in CI. Off for now: they need the erratumxyz/homebrew-tap repository and the
+# HOMEBREW_TAP_TOKEN and NPM_TOKEN secrets, none of which exist. To turn them on, create those, put
+# "npm" and "homebrew" back in installers, add tap = "erratumxyz/homebrew-tap", set
+# publish-jobs = ["homebrew", "npm"], then run 'dist generate'.
+publish-jobs = []
+# The draft GitHub Release (title and body) is written by hand. On a version tag dist builds the assets
+# from the tagged commit, uploads them to that draft and publishes it.
+create-release = false
 
 [dist.github-action-commits]
 "actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803" # v6

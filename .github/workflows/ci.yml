@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Lets the macOS job (skipped while the repository is private) be run by hand once it is public.
+  workflow_dispatch:
 
 permissions:
   contents: read
