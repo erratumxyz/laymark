@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Turn Gigahorse LayoutOut.csv files into benchmark prediction rows.
-usage: collect.py all.jsonl work_dir log out.jsonl
+usage: collect.py all.jsonl work_dir log out.jsonl [laymark_preds.jsonl]
+With a laymark prediction file from the same machine, each row also carries ref_wall_ms, laymark's time on that contract.
 A variable's width comes from its packed byte range, else from its inferred type (address 20,
 bool 1, uintN/intN N/8, bytesN N), else a full word. Time per contract is the sum of the stage
 times Gigahorse logs; a contract with no output (timeout or error) gets an empty answer."""
 import json, re, sys
 from pathlib import Path
 data, work, log, out = sys.argv[1:5]
+ref = {}
+if len(sys.argv) > 5:
+    ref = {p["id"]: p["wall_ms"] for p in map(json.loads, open(sys.argv[5])) if p.get("wall_ms") is not None}
 times = {}
 for l in open(log):
     m = re.search(r"\d+: (\S+?)\.?h?e?x?\s+completed in ([\d. +]+) secs", l)
@@ -51,5 +55,8 @@ with open(out, "w") as fh:
                 vars_.append({"slot": v[0], "offset": v[1], "width": v[2], "kind": v[3]})
         else:
             err = "no output"
-        fh.write(json.dumps({"id": r["id"], "vars": vars_, "wall_ms": timed(name), "error": err}) + "\n")
+        row = {"id": r["id"], "vars": vars_, "wall_ms": timed(name), "error": err}
+        if r["id"] in ref:
+            row["ref_wall_ms"] = ref[r["id"]]
+        fh.write(json.dumps(row) + "\n")
 print("contracts with output:", n_out, "timed:", len(times), file=sys.stderr)

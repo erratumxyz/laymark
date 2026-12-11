@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Score laymark, heimdall-rs and evmole on the pinned data, add Gigahorse from its shipped
-# predictions, and write results.md, which holds the README benchmark table and nothing else.
+# Run laymark, heimdall-rs and evmole on the pinned data, add Gigahorse from its shipped
+# predictions, score them, and write results.md, which holds the README benchmark table and nothing else.
 #
 # Needs: cargo, python3 (3.10 or newer), curl, and network access to fetch the rivals once.
-# Takes about 15 minutes, most of it heimdall-rs. Rival outputs land in benchmark/out/.
+# Takes about 8 minutes, most of it heimdall-rs. Rival outputs land in benchmark/out/.
+# Gigahorse needs Docker and several hours, so its predictions ship in data/gigahorse.jsonl.
 set -euo pipefail
 cd "$(dirname "$0")"
-rm -f results.md
+rm -f results.md plain.md
 
 # Every file in data/ is listed in SHA256SUMS, and every listed file matches.
 (
@@ -45,10 +46,13 @@ fi
 data=data/holdout.jsonl
 python3 run_lineserver.py "$data" out/laymark.jsonl --timeout 60 -- ../target/release/laymark --serve
 .venv/bin/python rivals/evmole_storage.py "$data" out/evmole.jsonl --timeout 60
+
+# heimdall-rs, one process per contract (it has no server mode). It runs with --skip-resolving, so it
+# does not look up signatures online, and with no sandbox, as every other tool does.
 HEIMDALL_BIN="$PWD/bin/heimdall" python3 rivals/heimdall/heimdall_storage.py "$data" out/heimdall.jsonl --jobs 1 --timeout 60
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 python3 score.py "$data" laymark=out/laymark.jsonl Gigahorse=data/gigahorse.jsonl \
   heimdall-rs=out/heimdall.jsonl evmole=out/evmole.jsonl --ref laymark \
   --versions laymark=$version Gigahorse=96a8bb7 heimdall-rs=0.9.3 evmole=0.10.1 \
-  --json out/results.json --table results.md
+  --json out/results.json --table results.md --plain-table plain.md

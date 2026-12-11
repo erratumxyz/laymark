@@ -1,8 +1,10 @@
 /target
 /benchmark/results.md
+/benchmark/plain.md
 __pycache__/
 /benchmark/out/
 /benchmark/bin/
 /benchmark/.venv/
 /benchmark/rivals/smlxl/target/
+/benchmark/rivals/evmole-native/target/
 /benchmark/rivals/sevm/package/

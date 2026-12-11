@@ -1,0 +1,5 @@
+{
+  "Precision": { "abs": 1.0 },
+  "Recall": { "abs": 1.0 },
+  "F1": { "abs": 1.0 }
+}

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fail unless a fresh run reproduces the README benchmark table.
 
-Usage: check.py [README.md results.md tolerance.json]
+Usage: check.py [README.md results.md tolerance.json [block]]
 
-The README table sits between the benchmark:start and benchmark:end comments.
+With no arguments it checks the score table (results.md, tolerance.json) and the plain
+precision and recall table (plain.md, tolerance-plain.json). A README table sits between the
+<block>:start and <block>:end comments; the block is "benchmark" unless named.
 results.md is the same table, written by run.sh. tolerance.json maps a column
 name to {"abs": n} or {"rel": n}; every other column must match exactly.
 Every number in a toleranced cell is compared on its own, so write numbers
@@ -19,7 +21,6 @@ import re
 import sys
 from pathlib import Path
 
-START, END = "<!-- benchmark:start -->", "<!-- benchmark:end -->"
 NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 PLACEHOLDER = re.compile(r"\bTBD\b|\bTODO\b|\{|\}", re.IGNORECASE)
 SEPARATOR = re.compile(r":?-+:?")
@@ -56,10 +57,11 @@ def parse(text, name):
     return header, rows
 
 
-def published_table(text):
-    if text.count(START) != 1 or text.count(END) != 1 or text.index(START) > text.index(END):
-        fail("the README needs one benchmark:start comment followed by one benchmark:end comment")
-    return parse(text.split(START)[1].split(END)[0], "the README table")
+def published_table(text, block="benchmark"):
+    start, end = f"<!-- {block}:start -->", f"<!-- {block}:end -->"
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+        fail(f"the README needs one {block}:start comment followed by one {block}:end comment")
+    return parse(text.split(start)[1].split(end)[0], f"the README {block} table")
 
 
 def is_size(value):
@@ -107,8 +109,8 @@ def within(old, new, spec, column):
     return True
 
 
-def main(readme, results, tolerance):
-    header, published = published_table(read(readme))
+def main(readme, results, tolerance, block="benchmark"):
+    header, published = published_table(read(readme), block)
     fresh_header, fresh = parse(read(results), results.name)
     limits = load_limits(tolerance, header)
 
@@ -127,13 +129,16 @@ def main(readme, results, tolerance):
                 wrong.append(f"  {old_row[0]}, {column}: README {old!r}, run {new!r}")
     if wrong:
         fail("the table is not reproduced\n" + "\n".join(wrong))
-    print(f"benchmark table reproduced: {len(published)} rows")
+    print(f"{block} table reproduced: {len(published)} rows")
 
 
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent
-    args = [Path(a) for a in sys.argv[1:]] or [
-        here.parent / "README.md", here / "results.md", here / "tolerance.json"]
-    if len(args) != 3:
-        fail("expected no arguments, or README.md results.md tolerance.json")
-    main(*args)
+    args = sys.argv[1:]
+    if not args:
+        main(here.parent / "README.md", here / "results.md", here / "tolerance.json")
+        main(here.parent / "README.md", here / "plain.md", here / "tolerance-plain.json", "plain")
+    elif len(args) in (3, 4):
+        main(*map(Path, args[:3]), *args[3:])
+    else:
+        fail("expected no arguments, or README.md results.md tolerance.json [block]")

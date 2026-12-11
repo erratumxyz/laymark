@@ -1,97 +1,243 @@
 # Benchmark report
 
-The README table is the 262 headline contracts of `data/holdout.jsonl`, which `run.sh` reruns from a fresh clone. This report covers the full benchmark: 471 contracts, 433 Solidity and 38 Vyper. 100 of them, the 38 Vyper contracts among them, have a source file without an open-source licence identifier and stay out of this repository. The design was fixed before any tool ran: [PREREGISTRATION.md](PREREGISTRATION.md).
+The README table scores the 1,490 headline contracts of `data/holdout.jsonl`, which `run.sh` reruns from a fresh clone. This report covers the full benchmark: 1,788 labelled contracts, 1,724 of them in the headline, 41 Vyper and 23 namespaced extras. 1,509 of the 1,788 have every source file under an open-source licence identifier and ship in this repository; the rest are scored here and stay out. The design was written before any tool ran on a contract of this set, and is committed in [registration-2k.md](registration-2k.md) with its amendments.
+
+This benchmark replaces the first one (262 shipped contracts, 318 in the headline, 471 in all), whose design is still in [PREREGISTRATION.md](PREREGISTRATION.md) and [EXTENSION-PREREGISTRATION.md](EXTENSION-PREREGISTRATION.md) and whose shipped rows are in `data/first/`. The two are compared at the end. That benchmark's extension did not run its registered Gigahorse comparison; this one runs Gigahorse on every contract.
+
+## Sets and denominators
+
+Three counts appear in this repository, and each number says which it uses:
+
+| Count | Contracts | Used for |
+| --- | ---: | --- |
+| Shipped headline | 1,490 | the README tables, and the "shipped" tables below. The rarity weights count the shipped rows (1,509) |
+| Headline | 1,724 | the full-set tables below. The weights count all 1,788 labelled rows |
+| All labelled | 1,788 | the Vyper and namespaced slices, which take rows from outside the headline |
+
+The shipped rows are the ones whose sources are open-licensed; they are a subset, not a sample, and the licence is the only filter.
 
 ## Data
 
-Solidity contracts verified on Sourcify between 2026-12-08 02:10 UTC and 2026-12-10 and Vyper contracts verified by 2026-12-10, all deployed on a mainnet since 2026-11-01, one per distinct runtime code, recompiled and labelled with the compiler's storage layout, with struct members, static-array elements and ERC-7201 namespaces expanded. A variable is kept when the source shows an external function reading or writing it. 43 contracts whose runtime code matched laymark's development data were removed before scoring.
+Solidity and Vyper contracts verified on Sourcify from 1 November to 10 December 2026 (the Sourcify export of 10 December 2026, newest compilation 2026-12-10T02:08Z), deployed on a mainnet on or after 1 November, one per distinct runtime code, recompiled and labelled with the compiler's storage layout, with struct members, static-array elements and ERC-7201 namespaces expanded. A variable is kept when the source shows an external function reading or writing it. The four parts of the registration:
 
-Each row of `data/holdout.jsonl` holds the chain, address, compiler, pipeline (`legacy` or `via_ir`), source licences, slice flags (`headline`, `random_sample`, `namespaced_sample`, `compiler_unseen`), the runtime code and the labelled variables. The shipped rows are the contracts whose every source file carries an open-source SPDX licence identifier.
+| Part | Walked | Labelled | Development data | No reachable variable | No ERC-7201 in sources | Duplicate code | In the set |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1. After the cutoff (8 to 10 December) | 1,887 | 1,416 | 158 | 313 |  | 109 | 1,307 |
+| 2. Newer-compiler extension (3 to 8 December) | 327 | 241 | 19 | 67 |  | 38 | 203 |
+| 3. 1 November to 3 December: fillers and ERC-7201 top-up | 480 | 243 | 28 | 47 | 162 | 6 | 237 |
+| 4. Vyper census | 53 | 41 | 0 | 12 |  | 0 | 41 |
+
+
+In the "No reachable variable" column, part 1's 313 is 312 contracts with no variable reachable from an external function and 1 whose label could not be built.
+
+**Runtime code and near-duplicates.** No contract shares runtime code (compared with the metadata stripped) or an address with laymark's development data: 205 candidates were dropped for it before scoring. That is not the same as being unrelated. 313 of the 1,788 labelled contracts, 279 of the 1,509 shipped, have at least 80% of their dispatch selectors in common with some contract of the development data (Jaccard index of the PUSH4 selector sets, at least 4 selectors each): forks, clones and redeployments with small changes. They are kept in every table and flagged; "Headline without near-duplicates" drops them.
+
+| Slice | Labelled | Shipped | Near-duplicates of development data |
+| --- | ---: | ---: | ---: |
+| Headline | 1,724 | 1,490 | 312 |
+| Legacy pipeline | 1,160 | 1,024 | 262 |
+| Via-IR pipeline | 564 | 466 | 50 |
+| Newest compilers | 369 | 335 | 95 |
+| Namespaced (ERC-7201) | 170 | 119 | 7 |
+| Vyper census | 41 | 0 | 0 |
+| All rows | 1,788 | 1,509 | 313 |
+
+
+**How the build ended.** The walk of part 3 (the pre-3 December fillers and the ERC-7201 top-up) stopped after 180 of its 2,700 further candidates, because Sourcify was serving about two contracts a minute by then. The set therefore holds 1,788 labelled contracts, not 2,000: 214 fillers were available against the 426 a full 2,000 would have needed. Two slices are under their registered minimum and are rough: ERC-7201 namespaced (170 labelled, 119 shipped, against 200) and the shipped headline (1,490 against 1,500). Registered before any scored run, in the amendments to registration-2k.md.
+
+**Checks that the score cannot be gamed**, from the registration, on the labels alone: an empty answer scores 0.00 points on the full set (0.00 shipped); giving every contract the 3, 8 or 20 most common tuples of the other contracts scores 0.21, 0.09 and 0.07 points (0.25, 0.10 and 0.09 shipped). The registration asks for "close to zero"; every figure is below 0.3 points.
+
+Each row of `data/holdout.jsonl` holds the chain, address, compiler, pipeline (`legacy` or `via_ir`), source licences, slice flags (`headline`, `random_sample`, `namespaced_sample`, `compiler_unseen`, `flagged`), the runtime code and the labelled variables.
 
 ## Score by slice, full set
 
-Rarity-weighted score (%), each true variable weighted 1/df over the full set and every wrong extra costing one variable.
+Rarity-weighted score (%): each true variable weighs 1/df, df being the number of contracts of the set that hold the same (slot, offset, width, kind), and every wrong extra costs one variable. "Via-IR" is solc's newer compilation pipeline, through an intermediate representation; "Newest compilers" are the headline contracts built with solc 0.8.32 and 0.8.36 to 0.8.39, releases absent from laymark's original development data.
 
 | Slice | n | laymark | Gigahorse | heimdall-rs | evmole | storage-layout-extractor | sevm |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Headline | 318 | 90.4 | 77.3 | 67.2 | 65.2 | 55.4 | 10.2 |
-| Random sample | 300 | 91.5 | 79.5 | 68.8 | 66.9 | 57.6 | 10.6 |
-| Legacy pipeline | 150 | 90.0 | 80.8 | 77.0 | 78.5 | 58.2 | 12.0 |
-| Via-IR pipeline | 150 | 93.0 | 78.2 | 60.5 | 55.3 | 57.0 | 9.2 |
-| Namespaced | 50 | 65.3 | 44.0 | 41.0 | 37.4 | 26.9 | 3.4 |
-| Newer compiler releases | 146 | 90.9 | 85.5 | 76.5 | 67.7 | 71.0 | 9.9 |
-| Headline without near-duplicates | 289 | 89.9 | 75.3 | 64.5 | 63.5 | 53.1 | 11.1 |
-| Vyper census | 38 | 58.6 | 0.0 | 0.2 | 3.2 | 0.0 | 0.0 |
+| Headline | 1,724 | 91.3 | 77.8 | 68.1 | 66.7 | 51.6 | 11.1 |
+| Legacy pipeline | 1,160 | 91.9 | 79.6 | 71.7 | 75.8 | 50.1 | 10.8 |
+| Via-IR pipeline | 564 | 90.0 | 74.2 | 60.7 | 48.0 | 54.8 | 11.8 |
+| Newest compilers | 369 | 90.0 | 77.9 | 70.5 | 64.6 | 62.3 | 9.7 |
+| Namespaced (ERC-7201) | 170 | 60.5 | 36.9 | 35.5 | 34.4 | 24.2 | 1.9 |
+| Vyper census | 41 | 60.0 | 0.0 | 0.2 | 2.5 | 0.0 | 0.0 |
+| Headline without near-duplicates | 1,412 | 90.3 | 74.3 | 64.0 | 63.6 | 47.2 | 10.6 |
+
+
+The registered regime-balanced headline is the mean of the legacy and via-IR slice scores, so the larger regime does not decide it. Full set: laymark 91.0, Gigahorse 76.9, heimdall-rs 66.2, evmole 61.9, storage-layout-extractor 52.5, sevm 11.3. Shipped set: laymark 92.4, Gigahorse 78.0, heimdall-rs 67.2, evmole 62.8. Its order matches the headline's.
 
 ## laymark minus each rival, full set
 
-Mean paired difference in points, with its 95% bootstrap interval (2,000 draws, seed 7).
+Mean paired difference in points, with its 95% cluster-bootstrap interval (2,000 draws, seed 7).
 
 | Slice | minus Gigahorse | minus heimdall-rs | minus evmole | minus storage-layout-extractor | minus sevm |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Headline | 13.1 (9.6, 16.6) | 23.2 (19.2, 27.4) | 25.1 (21.3, 29.2) | 34.9 (30.4, 39.6) | 80.2 (76.5, 83.9) |
-| Random sample | 12.0 (8.4, 15.5) | 22.7 (18.5, 27.2) | 24.6 (20.6, 28.7) | 33.9 (29.3, 38.3) | 80.9 (77.0, 84.6) |
-| Legacy pipeline | 9.2 (4.4, 13.9) | 13.0 (8.2, 17.9) | 11.5 (7.6, 15.9) | 31.8 (25.0, 38.5) | 78.0 (71.8, 83.6) |
-| Via-IR pipeline | 14.8 (9.7, 19.9) | 32.5 (26.1, 38.9) | 37.7 (31.3, 43.9) | 36.0 (30.1, 41.9) | 83.8 (79.2, 88.0) |
-| Namespaced | 21.4 (11.4, 31.3) | 24.4 (13.6, 35.0) | 27.9 (19.0, 36.7) | 38.4 (26.1, 50.9) | 61.9 (51.3, 72.5) |
-| Newer compiler releases | 5.4 (0.3, 10.4) | 14.4 (9.3, 19.6) | 23.2 (16.5, 29.8) | 19.9 (13.6, 25.9) | 81.0 (74.6, 86.6) |
-| Headline without near-duplicates | 14.6 (11.0, 18.1) | 25.4 (21.3, 29.8) | 26.4 (22.4, 30.5) | 36.8 (32.2, 41.4) | 78.9 (74.7, 82.8) |
-| Vyper census | 58.6 (43.5, 73.4) | 58.4 (43.4, 73.3) | 55.4 (40.7, 69.8) | 58.6 (43.5, 73.4) | 58.6 (43.5, 73.4) |
+| Headline | 13.5 (9.7, 17.6) | 23.2 (18.5, 28.3) | 24.6 (20.5, 29.1) | 39.6 (33.7, 45.5) | 80.2 (78.2, 82.2) |
+| Legacy pipeline | 12.3 (8.0, 17.9) | 20.2 (15.3, 26.3) | 16.1 (11.1, 22.2) | 41.8 (34.1, 49.7) | 81.1 (79.0, 83.3) |
+| Via-IR pipeline | 15.9 (11.9, 20.0) | 29.4 (25.1, 33.9) | 42.1 (36.8, 47.8) | 35.2 (31.0, 39.4) | 78.3 (73.8, 81.9) |
+| Newest compilers | 12.1 (7.1, 19.2) | 19.5 (12.5, 28.5) | 25.4 (20.4, 32.3) | 27.7 (18.1, 39.6) | 80.3 (74.0, 84.4) |
+| Namespaced (ERC-7201) | 23.6 (17.0, 30.0) | 25.0 (18.4, 31.2) | 26.1 (20.5, 31.7) | 36.3 (29.0, 43.1) | 58.7 (51.6, 65.2) |
+| Vyper census | 60.0 (45.9, 73.7) | 59.9 (45.6, 73.6) | 57.6 (43.5, 71.0) | 60.0 (45.9, 73.7) | 60.0 (45.9, 73.7) |
+| Headline without near-duplicates | 16.0 (13.1, 19.2) | 26.3 (23.5, 29.5) | 26.7 (24.0, 29.8) | 43.1 (40.3, 46.2) | 79.6 (77.6, 81.9) |
+
 
 ## Release gate
 
-The pre-registered bar is measured against the best rival, Gigahorse, on the full set: a headline lower bound at least 5 points above it, and a lower bound above zero on legacy, via-IR and the newer compiler releases. On the full set all four hold: +9.6, +4.4, +9.7 and +0.3. The last is a narrow pass: on the 146 contracts built with solc 0.8.32 and 0.8.36 to 0.8.39, releases absent from laymark's original development data, Gigahorse comes closest (85.5 against 90.9), and laymark is better on 28 of them and worse on 11.
-
-On the shipped rows alone, which is what `run.sh` reproduces, that slice does not clear the bar: 136 contracts, a lead of 3.8 with an interval of -1.0 to 8.4. The ten unshipped contracts of the slice are ones where laymark leads by more (23.6 points on average), and the rarity weights count over 371 contracts instead of 471. Both results come from the same predictions; neither establishes a lead on the newest compiler releases with confidence.
-
-Outside the gate, laymark and Gigahorse were also run on 404 contracts compiled with solc 0.8.32 and 0.8.36 to 0.8.39 from sources verified on Sourcify before 8 December 2026, none sharing runtime code with the benchmark: laymark scores 91.6 and Gigahorse 81.6, a lead of 10.0 (7.2, 13.0). These contracts were used while preparing the release, so they are not held out; the layout engine did not change as a result (only how selectors are reported did), and the benchmark rows were not used.
-
-## Speed
-
-Wall time per contract over the full benchmark of 471 contracts on one Apple M4, from the prediction files behind the full-set scores, one contract at a time. laymark, evmole, storage-layout-extractor and sevm are timed from request to answer over a pipe after a warm-up call; heimdall-rs includes starting its process (it has no server mode); Gigahorse is the sum of its logged stage times, inside Docker on the same machine. p99 is the nearest-rank value. The README's time ratios are taken over the 371 shipped contracts instead, so they differ a little from these medians.
-
-| Tool | Median | p99 | Max | No answer |
-| --- | ---: | ---: | ---: | ---: |
-| laymark | 18 ms | 44 ms | 45 ms | 0 |
-| Gigahorse | 7.2 s | 50.4 s | 152.1 s | 1 |
-| heimdall-rs | 1.6 s | 2.4 s | 60.4 s | 1 |
-| evmole | 14 ms | 238 ms | 60.0 s | 1 |
-| storage-layout-extractor | 54 ms | 12.1 s | 45.1 s | 0 |
-| sevm | 7 ms | 31 ms | 75 ms | 0 |
-
-## Precision, recall and selectors
-
-Headline contracts, full set. Precision, recall and F1 are per contract, then averaged. Selector overlap is the pre-registered reader and writer Jaccard: for each matched variable whose label has a reader or a writer, the mean of the Jaccard index of the reader sets and that of the writer sets, averaged per contract and then over contracts. Gigahorse, storage-layout-extractor and sevm report no selectors.
-
-| Tool | Precision | Recall | F1 | Selector overlap |
-| --- | ---: | ---: | ---: | ---: |
-| laymark | 95.7 | 98.1 | 96.0 | 87.2 |
-| Gigahorse | 92.6 | 95.6 | 92.5 | n/a |
-| heimdall-rs | 89.3 | 85.4 | 85.8 | 69.8 |
-| evmole | 84.5 | 95.7 | 87.3 | 86.2 |
-| storage-layout-extractor | 83.1 | 81.3 | 80.6 | n/a |
-| sevm | 46.9 | 42.0 | 42.5 | n/a |
-
-On the 262 shipped headline contracts the same measure gives laymark 87.2 and evmole 86.1. Pooling each variable's readers and writers into one set without roles reverses the order, with evmole a little ahead. laymark reports no selectors on Vyper, and on packed slots it sometimes credits a write to one field to its neighbour, so selectors are a secondary output, about level with evmole's. The reader and writer lists vary a little run to run (the analysis records they draw from are gathered with an unordered set), within about 0.1 of this figure; the layout is deterministic.
-
-`metrics.py` produces these columns, and the speed columns, for the shipped rows from the outputs of `run.sh`. The full-set, Vyper and near-duplicate figures need the unshipped rows and cannot be rebuilt from this repository.
+The registered bar, against the best rival, Gigahorse, is a headline lower bound of at least 5 points and a lower bound above zero on the legacy, via-IR and newest-compiler slices. The lower bounds of the cluster interval of the lead are, on the full set, headline 9.7, legacy 8.0, via-IR 11.9, newest compilers 7.1; on the shipped set, headline 9.7, legacy 8.0, via-IR 12.3, newest compilers 6.3. The bar is met on both sets. The lead over each rival on each slice is in the tables above.
 
 ## Shipped subset
 
-What `run.sh` scores (the README table is the headline row). The rarity weight counts the 371 shipped contracts.
+What `run.sh` scores: the 1,490 shipped headline contracts and their slices. The rarity weights count the 1,509 shipped rows.
 
 | Slice | n | laymark | Gigahorse | heimdall-rs | evmole |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| headline | 262 | 93.6 (91.1, 95.8) | 80.1 (76.1, 83.8) | 69.9 (65.2, 74.3) | 68.1 (63.5, 72.8) |
-| legacy | 131 | 94.0 (90.0, 97.5) | 84.2 (78.7, 89.4) | 81.0 (74.9, 86.6) | 82.0 (76.5, 87.2) |
-| via_ir | 118 | 93.4 (90.2, 96.2) | 78.5 (73.0, 83.9) | 59.7 (52.4, 66.5) | 55.1 (47.9, 62.1) |
-| namespaced | 35 | 79.9 (69.8, 88.9) | 50.6 (41.5, 60.0) | 47.0 (36.3, 58.0) | 41.9 (33.2, 50.7) |
-| compiler_unseen | 136 | 92.5 (88.4, 96.1) | 88.7 (83.9, 93.0) | 80.4 (74.5, 85.8) | 70.2 (63.2, 76.6) |
+| Headline | 1,490 | 93.3 | 79.5 | 69.9 | 68.5 |
+| Legacy pipeline | 1,024 | 94.8 | 82.1 | 74.3 | 78.1 |
+| Via-IR pipeline | 466 | 90.1 | 73.9 | 60.1 | 47.5 |
+| Newest compilers | 335 | 91.8 | 80.5 | 73.3 | 66.8 |
+| Namespaced (ERC-7201) | 119 | 73.5 | 42.5 | 40.5 | 40.3 |
+| Headline without near-duplicates | 1,212 | 92.5 | 76.1 | 65.9 | 65.5 |
+
+
+| Slice | minus Gigahorse | minus heimdall-rs | minus evmole |
+| --- | ---: | ---: | ---: |
+| Headline | 13.8 (9.7, 18.3) | 23.4 (18.0, 29.0) | 24.8 (20.1, 29.7) |
+| Legacy pipeline | 12.7 (8.0, 18.8) | 20.5 (15.0, 27.4) | 16.7 (11.0, 23.3) |
+| Via-IR pipeline | 16.1 (12.3, 20.2) | 29.9 (25.4, 34.9) | 42.5 (37.0, 48.6) |
+| Newest compilers | 11.3 (6.3, 18.7) | 18.5 (11.2, 27.9) | 25.0 (20.2, 32.4) |
+| Namespaced (ERC-7201) | 31.0 (23.6, 38.2) | 33.0 (25.3, 40.5) | 33.3 (26.8, 39.6) |
+| Headline without near-duplicates | 16.4 (13.5, 19.8) | 26.6 (23.5, 30.1) | 27.1 (24.1, 30.4) |
+
+
+## Plain precision, recall and F1
+
+The score is not the percent of variables found, so the plain measure is reported beside it. A variable is right when slot, offset, width and kind all match. Precision is right over predicted variables and recall is right over true variables, both summed over the slice's contracts, so a contract with many variables weighs more; F1 is their harmonic mean. Shipped headline:
+
+| Tool | Precision | Recall | F1 | Right | Predicted | True |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| laymark | 94.8 | 96.5 | 95.6 | 17,857 | 18,839 | 18,514 |
+| Gigahorse | 95.4 | 85.7 | 90.3 | 15,869 | 16,626 | 18,514 |
+| heimdall-rs | 93.8 | 80.2 | 86.5 | 14,855 | 15,844 | 18,514 |
+| evmole | 79.2 | 89.0 | 83.8 | 16,482 | 20,806 | 18,514 |
+
+
+Full headline. One contract of the full set, `56:0x2121f767056ceb9aeffc6136e6b16b7e4f34d68e`, holds a static array of 10,000 elements that the compiler's layout expands into 10,018 labelled variables, 31% of all true variables in the full set. No tool recovers them: each of the four in the README table finds between 18 and 22 of them (the first few slots) and scores under 0.1% on this contract. It is unlicensed, so it is not in the shipped tables; the full-set sums below are shown with it (10,018 true variables inside them) and without it.
+
+| Tool | Precision | Recall | F1 | Right | Predicted | True |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| laymark | 92.3 | 65.6 | 76.7 | 20,514 | 22,221 | 31,274 |
+| Gigahorse | 91.2 | 58.5 | 71.3 | 18,296 | 20,067 | 31,274 |
+| heimdall-rs | 91.7 | 54.5 | 68.3 | 17,033 | 18,575 | 31,274 |
+| evmole | 77.3 | 60.7 | 68.0 | 18,980 | 24,538 | 31,274 |
+| storage-layout-extractor | 90.7 | 51.1 | 65.4 | 15,984 | 17,615 | 31,274 |
+| sevm | 46.7 | 28.6 | 35.4 | 8,929 | 19,107 | 31,274 |
+
+
+The same measure taken per contract and then averaged over contracts, full headline:
+
+| Tool | Precision | Recall | F1 | Selector overlap | Pooled overlap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| laymark | 96.7 | 98.2 | 96.8 | 88.2 | 92.7 |
+| Gigahorse | 94.5 | 96.0 | 93.9 | n/a | n/a |
+| heimdall-rs | 91.3 | 88.0 | 88.5 | 69.8 | 75.7 |
+| evmole | 87.7 | 96.2 | 89.6 | 87.4 | 92.4 |
+| storage-layout-extractor | 85.7 | 84.2 | 83.6 | n/a | n/a |
+| sevm | 51.2 | 46.6 | 47.2 | n/a | n/a |
+
+
+The plain measure changes the order of the tools on these slices, and on no other:
+
+| Set | Slice | Order by score | Order by F1 |
+| --- | --- | --- | --- |
+| Full | Legacy pipeline | laymark 91.9, Gigahorse 79.6, evmole 75.8, heimdall-rs 71.7, storage-layout-extractor 50.1, sevm 10.8 | laymark 68.8, evmole 65.2, Gigahorse 63.9, heimdall-rs 62.0, storage-layout-extractor 57.3, sevm 33.4 |
+| Full | Via-IR pipeline | laymark 90.0, Gigahorse 74.2, heimdall-rs 60.7, storage-layout-extractor 54.8, evmole 48.0, sevm 11.8 | laymark 93.0, Gigahorse 87.5, storage-layout-extractor 82.2, heimdall-rs 82.2, evmole 73.0, sevm 39.1 |
+| Full | Newest compilers | laymark 90.0, Gigahorse 77.9, heimdall-rs 70.5, evmole 64.6, storage-layout-extractor 62.3, sevm 9.7 | laymark 46.3, Gigahorse 42.8, evmole 42.0, heimdall-rs 40.1, storage-layout-extractor 38.0, sevm 21.1 |
+| Full | Namespaced (ERC-7201) | laymark 60.5, Gigahorse 36.9, heimdall-rs 35.5, evmole 34.4, storage-layout-extractor 24.2, sevm 1.9 | laymark 83.6, Gigahorse 77.5, evmole 76.2, heimdall-rs 71.2, storage-layout-extractor 66.7, sevm 32.2 |
+| Full | Headline without near-duplicates | laymark 90.3, Gigahorse 74.3, heimdall-rs 64.0, evmole 63.6, storage-layout-extractor 47.2, sevm 10.6 | laymark 74.9, Gigahorse 68.9, evmole 66.9, heimdall-rs 65.9, storage-layout-extractor 62.9, sevm 34.4 |
+| Shipped | Legacy pipeline | laymark 94.8, Gigahorse 82.1, evmole 78.1, heimdall-rs 74.3 | laymark 97.7, evmole 93.2, Gigahorse 92.7, heimdall-rs 89.7 |
+| Shipped | Namespaced (ERC-7201) | laymark 73.5, Gigahorse 42.5, heimdall-rs 40.5, evmole 40.3 | laymark 94.8, Gigahorse 89.4, evmole 84.6, heimdall-rs 78.2 |
+
+
+On the shipped headline the two orders agree. laymark is first on every slice by both measures.
+
+## Selectors
+
+Selector overlap is the registered reader and writer Jaccard: for each matched variable whose label has a reader or a writer, the mean of the Jaccard index of the reader sets and that of the writer sets (two empty sets count as 1), averaged per contract and then over contracts. Pooled overlap merges a variable's readers and writers into one set first; it is a variant we added, not part of the registration. Gigahorse, storage-layout-extractor and sevm report no selectors.
+
+Full headline: laymark 88.2 against evmole 87.4 (92.7 against 92.4 pooled); heimdall-rs 69.8 (75.7 pooled). Shipped headline: laymark 88.7 against evmole 87.8 (92.9 against 92.6 pooled). Pooling roles does not separate laymark from evmole (the pooled variant is an extra we added after the registration, which names only the reader and writer measure). laymark reports no selectors on Vyper, and on packed slots it sometimes credits a write to one field to its neighbour, so selectors are a secondary output. The reader and writer lists move a little between runs, because the wall-clock budget cuts some contracts short at different points: two runs of the same build on a quiet machine differ in the layout of 4 of 1,788 contracts and in the readers or writers of a further 179, and the shipped headline's selector overlap reads 88.7 and 88.7 (92.9 and 93.0 pooled). `--steps` makes a run repeatable.
+
+## Intervals
+
+The interval in the README is a cluster bootstrap. Contracts whose selector sets have a Jaccard index of at least 0.8 (at least 4 selectors each) are joined into clusters, transitively, and each of 2,000 draws samples as many clusters as there are, with replacement; differences between tools use the same draws. The plain bootstrap resamples contracts alone. The registration forms clusters over the full labelled set; the shipped table here forms them among the shipped rows, and the full-set tables among all labelled rows. Shipped headline (1,116 clusters among 1,490 contracts):
+
+|  | Score or difference | 95% interval, contracts resampled alone | 95% interval, clusters resampled |
+| --- | ---: | ---: | ---: |
+| laymark | 93.3 | 92.2, 94.3 | 91.7, 94.6 |
+| Gigahorse | 79.5 | 77.8, 81.3 | 74.4, 84.4 |
+| heimdall-rs | 69.9 | 67.8, 71.8 | 63.9, 76.1 |
+| evmole | 68.5 | 66.6, 70.5 | 63.3, 73.9 |
+| laymark minus Gigahorse | 13.8 | 11.9, 15.6 | 9.7, 18.3 |
+| laymark minus heimdall-rs | 23.4 | 21.3, 25.5 | 18.0, 29.0 |
+| laymark minus evmole | 24.8 | 22.8, 26.7 | 20.1, 29.7 |
+
+
+Interval widths, clusters against contracts alone: laymark 2.9 against 2.2; Gigahorse 10.0 against 3.5; heimdall-rs 12.2 against 4.0; evmole 10.6 against 3.9. The clustering joins 374 contracts to others, and the resampled intervals are wider, as they should be, with every lead still clear of zero where it was. One cluster holds 208 of the 1,490 contracts (14%) and the next largest holds 18: a single family that large is resampled as one unit, which widens the intervals.
+
+## Speed
+
+Wall time per contract over the 1,724 headline contracts of the full benchmark (the evmole timeout below is outside them) on one Apple M4, one contract at a time. laymark, evmole, storage-layout-extractor and sevm are timed from request to answer over a pipe after a warm-up call; evmole runs in a Python process. heimdall-rs includes starting its process (it has no server mode). Gigahorse is the sum of its logged stage times, inside Docker on the same machine. laymark and evmole were run by themselves for this report, with only other jobs on the machine (load average 2 to 4), and so was the pass described under the table (load average 2 to 3); heimdall-rs ran by itself the same way (load average 2). storage-layout-extractor and sevm ran earlier alongside other jobs (load average 7 to 25), and Gigahorse ran for several hours with two jobs of its own at a time and other work next to it, so those three times are upper bounds and their ratios to laymark are approximate. p99 is the nearest-rank value.
+
+| Tool | Median | p99 | Max | No answer |
+| --- | ---: | ---: | ---: | ---: |
+| laymark | 19 ms | 44 ms | 46 ms | 0 |
+| Gigahorse | 4.0 s | 41.9 s | 132.8 s | 1 |
+| heimdall-rs | 221 ms | 764 ms | 14.0 s | 2 |
+| evmole | 11 ms | 177 ms | 2.6 s | 0 |
+| storage-layout-extractor | 47 ms | 9.3 s | 60.0 s | 6 |
+| sevm | 5 ms | 26 ms | 60 ms | 0 |
+
+
+heimdall-rs's 2 contracts stopped at its memory ceiling are timed to the stop (6.3 s and 14.0 s), so its Max is not a ceiling.
+
+Timing evmole's Python adapter against its own Rust crate, built with the release profile evmole ships. A back-to-back pass over the 1,509 shipped contracts (three rounds, one tool after another): laymark 16.4 ms, evmole through Python 10.1 ms, evmole's storage pass in process through its Rust crate 9.9 ms (per-round medians laymark 16.4, 16.3, 16.4 ms; evmole-py 10.1, 10.2, 10.0 ms; evmole-native 9.9, 9.9, 10.0 ms). In process, evmole takes about as long as through the Python pipe, so the pipe is not what makes it slow or fast; laymark's time is above the in-process figure. The README's time column is the run.sh measure, through Python, as laymark is measured through a pipe; both ratios are in this report.
+
+## The evmole timeout
+
+One contract reached evmole's 60 s ceiling: `143:0x9a09ec1205bf6c4b1c853e849cd7ec23dfea842e`, a Vyper 0.3.10 contract of 13,225 bytes with 31 labelled variables. It is outside the shipped data (its sources are not open-licensed) and outside the headline, so no table in the README changes.
+
+It is an evmole hang, not a harness problem. The Python adapter kills the evmole process at the ceiling and starts a new one. Calling evmole's Rust crate directly, in a bare program with no adapter, the same call (`contract_info` with storage on) was still running after 24 minutes 54 seconds at 100% CPU, with resident memory swinging between 0.01 and 4.9 GB, when we killed it. The harness does not cap evmole's work; the ceiling only stops waiting for it.
+
+With that contract left out for every tool, the full-set Vyper slice reads laymark 60.9, evmole 2.5 (with it: 60.0 and 2.5), and the other slices move by at most 0.01 points. Other tools reached their ceiling too: heimdall-rs on 2 contracts (both at its 2 GB memory ceiling rather than the time ceiling), storage-layout-extractor on 6 contracts and Gigahorse on 1 contract. With the contracts that reached any ceiling left out for every tool (10 contracts), the full headline reads laymark 91.3, Gigahorse 77.9, heimdall-rs 68.2, evmole 66.7, storage-layout-extractor 51.9, sevm 11.1.
+
+## Old and new
+
+|  | First benchmark | This benchmark |
+| --- | ---: | ---: |
+| Shipped headline contracts | 262 | 1,490 |
+| laymark score | 93.6 (91.1, 95.8) | 93.3 (91.7, 94.6) |
+| Gigahorse score | 80.1 (76.1, 83.8) | 79.5 (74.4, 84.4) |
+| heimdall-rs score | 69.9 (65.2, 74.3) | 69.9 (63.9, 76.1) |
+| evmole score | 68.1 (63.5, 72.8) | 68.5 (63.3, 73.9) |
+| laymark minus Gigahorse | 13.5 (9.9, 17.2) | 13.8 (9.7, 18.3) |
+| Legacy: laymark, Gigahorse | 94.0, 84.2 | 94.8, 82.1 |
+| Via-IR: laymark, Gigahorse | 93.4, 78.5 | 90.1, 73.9 |
+| Namespaced: contracts; laymark, Gigahorse | 35; 79.9, 50.6 | 119; 73.5, 42.5 |
+| Newest compilers: contracts; laymark, Gigahorse | 136; 92.5, 88.7 | 335; 91.8, 80.5 |
+| Newest compilers: laymark minus Gigahorse | 3.8 (-1.0, 8.4) | 11.3 (6.3, 18.7) |
+| Full headline: contracts | 318 | 1,724 |
+| Full headline: laymark minus Gigahorse | 13.1 (9.6, 16.6) | 13.5 (9.7, 17.6) |
+| Vyper: contracts; laymark | 38; 58.6 | 41; 60.0 |
+| Selector overlap: laymark, evmole | 87.2, 86.1 | 88.7, 87.8 |
+| Time relative to laymark: Gigahorse, heimdall-rs, evmole | 376.91x, 81.85x, 0.57x | 230x, 13x, 0.59x |
+
+
+The first benchmark's numbers are as published in its report (its predictions for laymark, evmole and heimdall-rs were not shipped, only Gigahorse's, which are in `data/first/`), so they are quoted, not recomputed. The first benchmark's scores are on a different, smaller set, with different rarity weights, and are not comparable to the new ones point for point. The first benchmark also timed heimdall-rs through a sandbox launcher that cut its network and added about 1.3 s to each contract, so its heimdall-rs time ratio is too high; the new one is measured with no launcher.
 
 ## Notes
 
-- Gigahorse ran in Docker at its latest commit with a client over its storage modelling library; one contract passed its time limit and scores as empty. Its shipped predictions carry laymark's time on the same machine, so its time ratio holds without Docker. A second, separate run on the 146 newer-compiler contracts gave the same variables for every one of them.
-- heimdall-rs ran with its own timeout at 55 s inside the 60 s ceiling.
-- 29 headline contracts share at least 80% of their function selectors with a contract in laymark's development data. Without them the lead over Gigahorse is +14.6 (11.0, 18.1).
-- laymark's analysis stops at a wall-clock budget (40 ms by default), so a loaded machine can return slightly less. Pairs of runs on one machine differed on 26 and on 44 of the 371 shipped contracts, with the same headline score to 0.1 points, and across budgets of 10 to 200 ms the headline moved by 0.3 points. `tolerance.json` allows 1 point.
-- On Vyper laymark scores 58.6 and the rivals close to zero. Its Vyper output carries no selectors.
+- Gigahorse ran in Docker at its latest commit (`96a8bb7`) with a client over its storage modelling library, compiled at `-O1` to fit a 6 GB VM, `-T 60 -j 2`. A contract with no output counts as an empty answer; their number is in the speed table's last column. Its time ratio divides its summed stage times by laymark's time on the same contract, from a laymark run on the same machine.
+- heimdall-rs ran with its own timeout at 55 s inside the 60 s ceiling and `--skip-resolving`, so it does not look up signatures online. It ran with no sandbox, like every other tool. It also has a memory ceiling of 2 GB of resident memory, checked every tenth of a second: on the 2 contracts it cannot finish it passes 7 GB when left alone, and the adapter stops it and counts an empty answer, as for a timeout.
+- laymark's analysis stops at a wall-clock budget: 40 ms under `--serve`, which is the benchmark setting (a single CLI or MCP lookup defaults to 2000 ms), so a loaded machine can return slightly less. Two runs of the final build (`bb46644` of main) on a quiet machine read 93.3 and 93.3 on the shipped headline. The first run of the set used the build of main at `e28ec2b`, before two later changes to its source (`84a337c`, `bb46644`), on a machine with a load average of 7 to 11; it read 93.4 and differed from the final run in the layout of 15 of 1,788 contracts. The build and the load both differ between those two runs, and we did not separate them. The first benchmark measured pairs of runs on one machine differing on 26 and 44 of 371 contracts, with the same headline score to 0.1 points, and a headline that moved 0.3 points across budgets of 10 to 200 ms. `tolerance.json` allows 1 point.
+- The Vyper slice rests on rows whose sources are not open-licensed; it is scored here from the unshipped rows and cannot be rebuilt from this repository.
+- The first benchmark's extension ([EXTENSION-PREREGISTRATION.md](EXTENSION-PREREGISTRATION.md), `data/extension`) compared laymark with evmole only, because Gigahorse's benchmark build would not rebuild in time; its registered Gigahorse comparison went unrun. The larger set above runs Gigahorse on every contract. The extension's data stays for reference and is superseded.
+- A cluster is a group of contracts whose selector sets overlap by 0.8 or more, so a family of forks is one draw in the bootstrap.
