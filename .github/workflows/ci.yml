@@ -77,10 +77,11 @@ jobs:
 
   # GitHub gives private repos on the free plan no macOS runners, so this job runs only once the
   # repository is public (tags included). While it is private the job shows as skipped.
+  # macos-15 is an Apple silicon image and the same label the release workflow builds on.
   test-macos:
-    name: build and test (macos-14)
+    name: build and test (macos-15)
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
