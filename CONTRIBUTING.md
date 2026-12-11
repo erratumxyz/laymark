@@ -8,7 +8,11 @@ A pull request passes these:
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+cargo test --locked --no-default-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
+
+The code builds on the `rust-version` in `Cargo.toml` (1.90), and CI builds and tests it there, so do not use newer language or library features than that.
 
 A change that moves a number in the benchmark table updates the table in the same pull request:
 

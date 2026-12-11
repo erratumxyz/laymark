@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 //! Control flow graph analysis for EVM bytecode
 //!
 //! This module provides types and structures for representing control flow graphs of EVM bytecode.
@@ -51,6 +54,7 @@ pub struct DynamicJump {
     derive(serde::Serialize),
     serde(tag = "type", content = "data")
 )]
+#[allow(dead_code, reason = "kept from the ported evmole API")]
 /// Enum representing the different types of control flow that can occur at the end of a block
 pub enum BlockType {
     /// Block ends with terminating instruction
@@ -87,6 +91,7 @@ pub enum BlockType {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 /// Control flow graph representing the structure and flow of EVM bytecode
+#[allow(dead_code, reason = "kept from the ported evmole API")]
 pub struct ControlFlowGraph {
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::serialize::blocks"))]
     /// Map of block start offsets to their corresponding blocks

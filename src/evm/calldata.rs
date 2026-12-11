@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 use super::{U256, VAL_131072, element::Element};
 use crate::DynSolType;
 use std::{collections::BTreeMap, error, marker::PhantomData};

@@ -3,13 +3,13 @@ name = "laymark"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
-description = "Recover the storage layout of an EVM contract from its runtime bytecode"
+description = "Recover the storage layout of an EVM contract from its runtime bytecode. Builds on evmole."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/erratumxyz/laymark"
 readme = "README.md"
 keywords = ["evm", "ethereum", "storage", "bytecode", "solidity"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["/benchmark", "/assets", "/.github"]
+exclude = ["/benchmark", "/assets", "/.github", "/rust-toolchain.toml", "/dist-workspace.toml"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("serde"))'] }
@@ -21,6 +21,13 @@ path = "src/lib.rs"
 [[bin]]
 name = "laymark"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+# The command line: the binary, its RPC client (ureq) and the MCP server. A library user turns it
+# off with `default-features = false`, which drops ureq and its TLS stack.
+cli = ["dep:ureq"]
 
 [dependencies]
 alloy-dyn-abi = { version = "1", default-features = false }
@@ -30,7 +37,7 @@ indexmap = "2.12"
 minicbor = { version = "2.2", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", features = ["json"], optional = true }
 
 [profile.release]
 lto = true

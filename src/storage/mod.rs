@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 //! Storage-layout recovery: symbolic execution of each function resolves the slot, offset, width
 //! and kind of every storage variable it reaches, together with the selectors that read and write
 //! it.
@@ -1197,13 +1200,14 @@ where
     let nfun = functions.len() + 1;
     for (idx, &(selector, _, ref arguments)) in functions.iter().enumerate() {
         if let Some(g) = crate::deadline::global() {
-            let now = std::time::Instant::now();
+            let now = crate::deadline::now();
             if now >= g {
+                crate::deadline::mark_hit();
                 break;
             }
             // Fair share of the remaining budget for this function (leftovers roll forward).
-            let share = (g - now) / ((nfun - idx) as u32);
-            crate::deadline::set_local(Some(now + share * 2));
+            let share = (g - now) / ((nfun - idx) as u64);
+            crate::deadline::set_local(Some(now.saturating_add(share.saturating_mul(2))));
         }
         let loaded =
             analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);

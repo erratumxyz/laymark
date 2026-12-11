@@ -6,7 +6,11 @@
 
 use std::io::{self, Write};
 
+use laymark::{Line, Options};
 use serde_json::{Value, json};
+
+use crate::analyze::{self, Chain, Surface};
+use crate::rpc;
 
 const PROTOCOL: &str = "2025-06-18";
 const SUPPORTED: [&str; 3] = ["2024-11-05", "2025-03-26", "2025-06-18"];
@@ -32,7 +36,13 @@ impl From<String> for CallError {
 
 fn tools() -> Value {
     let layout_out = "Each variable: slot (32-byte hex), offset (bytes from the least significant end), \
-width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers (function selectors).";
+width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers. Readers and writers are \
+4-byte function selectors (0x-prefixed hex) without names: laymark has no ABI, so look a selector up in \
+a signature database to name the function. The result also has truncated (true when the analysis budget \
+ran out, so the layout may be incomplete) and, when there is something to know, note (the code looks \
+like a proxy, or has no storage variables). An empty variables list is never silent: read note.";
+    let budget = "Analysis budget in milliseconds, 1 to 10000 (default 40). A larger budget finds more \
+on big contracts and gives steadier output; truncated says when it ran out.";
     json!([
         {
             "name": "storage_layout",
@@ -42,7 +52,7 @@ width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers (functi
                 "type": "object",
                 "properties": {
                     "bytecode": {"type": "string", "description": "Runtime bytecode as hex, with or without 0x."},
-                    "budget_ms": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "Analysis budget in milliseconds (default 40)."}
+                    "budget_ms": {"type": "integer", "minimum": 1, "maximum": 10000, "description": budget}
                 },
                 "required": ["bytecode"]
             },
@@ -51,14 +61,15 @@ width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers (functi
         {
             "name": "storage_layout_at",
             "title": "Storage layout of a deployed contract",
-            "description": format!("Read a deployed contract's runtime code with eth_getCode and recover its storage layout. For a proxy, pass the implementation address. {layout_out}"),
+            "description": format!("Read a deployed contract's runtime code with eth_getCode and recover its storage layout. A proxy's own layout is nearly empty: the result then says so in note and names the implementation, and follow_proxy reads the implementation and analyses that. {layout_out}"),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "rpc_url": {"type": "string", "description": "JSON-RPC endpoint of the chain."},
+                    "rpc_url": {"type": "string", "description": "JSON-RPC endpoint of the chain. An endpoint on a private or loopback address is refused: that is a server-side setting (LAYMARK_ALLOW_PRIVATE_RPC in the server's environment), and a tool call cannot change it."},
                     "address": {"type": "string", "description": "Contract address."},
-                    "block": {"type": "string", "description": "Block number or tag (default latest)."},
-                    "budget_ms": {"type": "integer", "minimum": 1, "maximum": 10000}
+                    "block": {"type": "string", "description": "Block number (decimal or 0x hex) or tag: latest, earliest, pending, safe, finalized (default latest)."},
+                    "budget_ms": {"type": "integer", "minimum": 1, "maximum": 10000, "description": budget},
+                    "follow_proxy": {"type": "boolean", "description": "If the address is a proxy (EIP-1167 clone, EIP-1967, EIP-1822, beacon, EIP-7702), read its implementation from the chain and analyse that instead (default false)."}
                 },
                 "required": ["rpc_url", "address"]
             },
@@ -67,47 +78,96 @@ width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers (functi
     ])
 }
 
-fn call(name: &str, args: &Value) -> Result<String, CallError> {
-    let budget_ms = args
-        .get("budget_ms")
-        .and_then(Value::as_u64)
-        .unwrap_or(40)
-        .clamp(1, 10_000);
-    let opts = laymark::Options { budget_ms };
-    let code = match name {
+fn bad(name: &str, why: impl std::fmt::Display) -> String {
+    format!("invalid argument \"{name}\": {why}")
+}
+
+fn string<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>, String> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(v) => Err(bad(name, format_args!("expected a string, got {v}"))),
+    }
+}
+
+fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
+    string(args, name)?.ok_or_else(|| format!("missing argument \"{name}\""))
+}
+
+fn boolean(args: &Value, name: &str) -> Result<bool, String> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(v) => Err(bad(name, format_args!("expected true or false, got {v}"))),
+    }
+}
+
+fn budget_ms(args: &Value) -> Result<u64, String> {
+    match args.get("budget_ms") {
+        None | Some(Value::Null) => Ok(Options::default().budget_ms),
+        Some(v) => match v.as_u64() {
+            Some(n) if (1..=10_000).contains(&n) => Ok(n),
+            _ => Err(bad(
+                "budget_ms",
+                format_args!("{v} is not an integer from 1 to 10000"),
+            )),
+        },
+    }
+}
+
+fn call(name: &str, args: &Value) -> Result<(Value, String), CallError> {
+    if !matches!(name, "storage_layout" | "storage_layout_at") {
+        return Err(CallError::UnknownTool(name.to_string()));
+    }
+    let opts = Options::new().with_budget_ms(budget_ms(args)?);
+    let report = match name {
         "storage_layout" => {
-            let hex = args
-                .get("bytecode")
-                .and_then(Value::as_str)
-                .ok_or("missing bytecode")?;
-            laymark::hex_decode(hex.trim()).ok_or("bytecode is not hex")?
+            let hex = required(args, "bytecode")?;
+            let code = laymark::hex_decode(hex.trim()).ok_or_else(|| {
+                bad(
+                    "bytecode",
+                    "it is not hex (0x-prefixed or bare, an even number of digits)",
+                )
+            })?;
+            analyze::analyze(code, &opts, None, false, Surface::Mcp)?
         }
         "storage_layout_at" => {
-            let url = args
-                .get("rpc_url")
-                .and_then(Value::as_str)
-                .ok_or("missing rpc_url")?;
-            let addr = args
-                .get("address")
-                .and_then(Value::as_str)
-                .ok_or("missing address")?;
-            let block = args
-                .get("block")
-                .and_then(Value::as_str)
-                .unwrap_or("latest");
-            crate::rpc::get_code(url, addr, block)?
+            let url = required(args, "rpc_url")?;
+            let addr = required(args, "address")?;
+            let block = string(args, "block")?.unwrap_or("latest");
+            let follow = boolean(args, "follow_proxy")?;
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err(bad("rpc_url", "it must start with http:// or https://").into());
+            }
+            let address = rpc::parse_address(addr).map_err(|e| bad("address", e))?;
+            let block = rpc::normalize_block(block).map_err(|e| bad("block", e))?;
+            let code = rpc::get_code(url, addr, &block)?;
+            let chain = Chain {
+                url,
+                address,
+                block: &block,
+            };
+            analyze::analyze(code, &opts, Some(&chain), follow, Surface::Mcp)?
         }
         _ => return Err(CallError::UnknownTool(name.to_string())),
     };
-    if code.len() > laymark::MAX_CODE_LEN {
-        return Err(format!(
-            "code is {} bytes, more than the {} laymark reads",
-            code.len(),
-            laymark::MAX_CODE_LEN
-        )
-        .into());
+    let mut notes = report.notes;
+    if report.truncated {
+        notes.push(format!(
+            "the analysis hit its {} ms budget before it finished, so the layout may be incomplete; \
+pass a larger budget_ms",
+            opts.budget_ms
+        ));
     }
-    Ok(laymark::recover_json(&code, &opts))
+    let answer = analyze::Answer {
+        variables: &report.variables,
+        truncated: report.truncated,
+        note: (!notes.is_empty()).then(|| notes.join("; ")),
+    };
+    // The text is the same JSON as the structured content, in a reader-friendly field order.
+    let text = serde_json::to_string(&answer).expect("serializes");
+    let out = serde_json::to_value(&answer).expect("serializes");
+    Ok((out, text))
 }
 
 fn error(id: Value, code: i64, message: String) -> Value {
@@ -146,9 +206,8 @@ fn handle(msg: &Value) -> Option<Value> {
                 .cloned()
                 .unwrap_or(json!({}));
             match call(name, &args) {
-                Ok(text) => {
-                    let vars: Value = serde_json::from_str(&text).unwrap_or(json!([]));
-                    json!({"content": [{"type": "text", "text": text}], "structuredContent": {"variables": vars}, "isError": false})
+                Ok((structured, text)) => {
+                    json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false})
                 }
                 Err(CallError::Tool(e)) => {
                     json!({"content": [{"type": "text", "text": e}], "isError": true})
@@ -168,13 +227,22 @@ pub fn serve() {
     let mut reader = io::BufReader::new(stdin.lock());
     let mut out = io::stdout().lock();
     let mut line = String::new();
-    while laymark::read_line_bounded(&mut reader, &mut line).unwrap_or(false) {
-        if line.trim().is_empty() {
+    loop {
+        let status = match laymark::read_line_bounded(&mut reader, &mut line) {
+            Ok(Line::Eof) | Err(_) => break,
+            Ok(s) => s,
+        };
+        if line.trim().is_empty() && status == Line::Complete {
             continue;
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
+        let parsed = if status == Line::TooLong {
+            Err(())
+        } else {
+            serde_json::from_str::<Value>(&line).map_err(|_| ())
+        };
+        let reply = match parsed {
             Ok(msg) => handle(&msg),
-            Err(_) => Some(
+            Err(()) => Some(
                 json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}),
             ),
         };

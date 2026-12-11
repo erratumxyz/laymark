@@ -3,7 +3,8 @@
 
 usage: run_lineserver.py data.jsonl out.jsonl [--timeout S] [--json-string] -- cmd [args...]
 
-One hex code per line in (or a JSON string with --json-string), one JSON array per line out.
+One hex code per line in (or a JSON string with --json-string), one JSON line out: an array of
+variables, or the object `laymark --serve` writes ({"variables": [...]}, or {"error": "..."}).
 Timing covers the request and the response, after one warm-up request, one contract at a time.
 A contract that passes the ceiling gets an empty answer and the process is restarted.
 """
@@ -50,6 +51,8 @@ def main():
             else:
                 try:
                     pred = json.loads(line)
+                    if isinstance(pred, dict):  # laymark --serve: {"variables": [...]} or {"error": "..."}
+                        pred = pred.get("variables") if "error" not in pred else None
                     if not isinstance(pred, list): pred, err = [], "not a list"
                 except Exception:
                     pred, err = [], "bad json"

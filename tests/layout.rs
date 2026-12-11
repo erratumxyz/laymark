@@ -1,6 +1,6 @@
 //! Library checks on compiled contracts and on crafted input.
 
-use laymark::{Kind, Variable, hex_decode, recover};
+use laymark::{Error, Kind, Options, Variable, hex_decode, recover, recover_with};
 use std::time::{Duration, Instant};
 
 fn code(path: &str) -> Vec<u8> {
@@ -20,7 +20,7 @@ fn keys(vars: &[Variable]) -> Vec<(String, u8, u8, Kind)> {
 
 #[test]
 fn packed_slots_mapping_and_array() {
-    let vars = recover(&code("examples/Packed.hex"));
+    let vars = recover(&code("examples/Packed.hex")).unwrap().variables;
     assert_eq!(
         keys(&vars),
         vec![
@@ -42,7 +42,11 @@ fn erc7201_namespace() {
     let root = "0x183a6125c38840424c4a85fa12bab2ab606c4b6d0e7cc73c0c06ba5300eab500";
     let next = "0x183a6125c38840424c4a85fa12bab2ab606c4b6d0e7cc73c0c06ba5300eab501";
     assert_eq!(
-        keys(&recover(&code("tests/fixtures/namespaced.hex"))),
+        keys(
+            &recover(&code("tests/fixtures/namespaced.hex"))
+                .unwrap()
+                .variables
+        ),
         vec![
             (root.to_string(), 0, 32, Kind::Scalar),
             (next.to_string(), 0, 20, Kind::Scalar)
@@ -52,7 +56,11 @@ fn erc7201_namespace() {
 
 #[test]
 fn vyper_layout() {
-    let got = keys(&recover(&code("tests/fixtures/vyper_t.hex")));
+    let got = keys(
+        &recover(&code("tests/fixtures/vyper_t.hex"))
+            .unwrap()
+            .variables,
+    );
     for want in [
         (slot(0), 0, 20, Kind::Scalar),   // owner: address
         (slot(1), 0, 1, Kind::Scalar),    // paused: bool
@@ -67,10 +75,84 @@ fn vyper_layout() {
 
 #[test]
 fn empty_and_junk_input() {
-    assert!(recover(&[]).is_empty());
-    assert!(recover(&[0xfe]).is_empty());
+    assert_eq!(recover(&[]), Err(Error::EmptyCode));
+    // Code with nothing to find is an answer, not an error.
+    let none = recover(&[0xfe]).unwrap();
+    assert!(none.variables.is_empty() && !none.truncated);
     let _ = recover(&[0x7f, 0x01, 0x02]); // a PUSH32 cut short
     assert!(hex_decode("0xzz").is_none());
+}
+
+#[test]
+fn errors_name_the_problem() {
+    let big = vec![0u8; laymark::MAX_CODE_LEN + 1];
+    assert_eq!(
+        recover(&big),
+        Err(Error::TooLarge {
+            len: big.len(),
+            max: laymark::MAX_CODE_LEN
+        })
+    );
+    // EIP-3541 reserves 0xef: a 7702 delegation or an EOF container is not EVM code.
+    assert_eq!(recover(&[0xef, 0x01, 0x00, 0x11]), Err(Error::NotEvm));
+    for e in [Error::EmptyCode, Error::NotEvm, Error::Panic] {
+        assert!(!e.to_string().is_empty());
+    }
+}
+
+/// A budget that runs out is a flag on the layout, not an error, and a step budget is
+/// deterministic: the same code and the same steps give the same layout every time.
+#[test]
+fn truncation_is_a_flag_and_steps_are_deterministic() {
+    let router = code("tests/fixtures/uniswap_v2_router.hex");
+    let tiny = Options::new().with_steps(2_000);
+    let a = recover_with(&router, &tiny).unwrap();
+    assert!(a.truncated, "2,000 steps cannot cover a 22 KB router");
+    assert_eq!(a, recover_with(&router, &tiny).unwrap());
+    // Plenty of steps: not truncated, and a bigger budget changes nothing.
+    let big = Options::new().with_steps(500_000_000);
+    let full = recover_with(&router, &big).unwrap();
+    assert!(!full.truncated);
+    assert_eq!(
+        full,
+        recover_with(&router, &big.clone().with_steps(900_000_000)).unwrap()
+    );
+    // A wall-clock budget of one millisecond cuts the same contract short.
+    let ms = recover_with(&router, &Options::new().with_budget_ms(1)).unwrap();
+    assert!(ms.truncated);
+}
+
+/// A budget near the top of u64 is just a big budget: it must not wrap the shares handed to the
+/// individual stages and cut the analysis short.
+#[test]
+fn a_huge_step_budget_is_no_different_from_a_big_one() {
+    let usdc = code("tests/fixtures/usdc_implementation.hex");
+    let big = recover_with(&usdc, &Options::new().with_steps(500_000_000)).unwrap();
+    assert!(!big.truncated);
+    for steps in [1u64 << 62, 1 << 63, (1 << 63) + 12_345, u64::MAX] {
+        let got = recover_with(&usdc, &Options::new().with_steps(steps)).unwrap();
+        assert_eq!(got, big, "steps = {steps}");
+    }
+}
+
+/// Readers and writers come out sorted, so the same analysis is byte-stable.
+#[test]
+fn selector_lists_are_sorted() {
+    for path in [
+        "examples/Packed.hex",
+        "tests/fixtures/usdc_implementation.hex",
+    ] {
+        let layout = recover_with(&code(path), &Options::new().with_steps(500_000_000)).unwrap();
+        assert!(!layout.variables.is_empty(), "{path}");
+        for v in &layout.variables {
+            for list in [&v.readers, &v.writers] {
+                let mut sorted = list.clone();
+                sorted.sort();
+                sorted.dedup();
+                assert_eq!(list, &sorted, "{path} slot {}", v.slot);
+            }
+        }
+    }
 }
 
 /// Deterministic pseudo-random bytecode stays inside the time budget.

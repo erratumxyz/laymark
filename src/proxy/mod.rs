@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 //! Runs a fallback on synthetic calldata. Storage reads and call results get distinct sentinel
 //! words so a forwarding DELEGATECALL's target can be traced back to its source. Values carry
 //! their [`Origin`], so that neither the probe's bytes nor a slot that depends on them or on
