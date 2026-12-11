@@ -9,9 +9,10 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 # The installers to generate for each app. Only the shell installer for now: the npm and Homebrew ones
 # have nowhere to be published yet (see publish-jobs below).
+# Windows ships as a .zip only, on purpose: there is no PowerShell installer.
 installers = ["shell"]
 # Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Where to host releases

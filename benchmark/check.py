@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Fail unless a fresh run reproduces the README benchmark table.
+"""Fail unless a fresh run reproduces the published benchmark tables.
 
-Usage: check.py [README.md results.md tolerance.json [block]]
+Usage: check.py [published.md results.md tolerance.json [block]]
 
-With no arguments it checks the score table (results.md, tolerance.json) and the plain
-precision and recall table (plain.md, tolerance-plain.json). A README table sits between the
-<block>:start and <block>:end comments; the block is "benchmark" unless named.
+With no arguments it checks the score table in README.md (results.md, tolerance.json) and the
+plain precision and recall table in benchmark/REPORT.md (plain.md, tolerance-plain.json). A
+published table sits between the <block>:start and <block>:end comments; the block is
+"benchmark" unless named. It may carry columns the run does not write (the plain table in
+REPORT.md has the counts), but every column of the run's table must be there, in order.
 results.md is the same table, written by run.sh. tolerance.json maps a column
 name to {"abs": n} or {"rel": n}; every other column must match exactly.
 Every number in a toleranced cell is compared on its own, so write numbers
@@ -57,11 +59,11 @@ def parse(text, name):
     return header, rows
 
 
-def published_table(text, block="benchmark"):
+def published_table(text, name, block="benchmark"):
     start, end = f"<!-- {block}:start -->", f"<!-- {block}:end -->"
     if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
-        fail(f"the README needs one {block}:start comment followed by one {block}:end comment")
-    return parse(text.split(start)[1].split(end)[0], f"the README {block} table")
+        fail(f"{name} needs one {block}:start comment followed by one {block}:end comment")
+    return parse(text.split(start)[1].split(end)[0], f"the {block} table in {name}")
 
 
 def is_size(value):
@@ -109,15 +111,17 @@ def within(old, new, spec, column):
     return True
 
 
-def main(readme, results, tolerance, block="benchmark"):
-    header, published = published_table(read(readme), block)
+def main(doc, results, tolerance, block="benchmark"):
+    header, published = published_table(read(doc), doc.name, block)
     fresh_header, fresh = parse(read(results), results.name)
+    keep = [i for i, column in enumerate(header) if column in fresh_header]
+    if [header[i] for i in keep] != fresh_header:
+        fail(f"columns differ: {doc.name} {header}, run {fresh_header}")
+    header, published = fresh_header, [[row[i] for i in keep] for row in published]
     limits = load_limits(tolerance, header)
 
-    if header != fresh_header:
-        fail(f"columns differ: README {header}, run {fresh_header}")
     if len(published) != len(fresh):
-        fail(f"rows differ: README has {len(published)}, run has {len(fresh)}")
+        fail(f"rows differ: {doc.name} has {len(published)}, run has {len(fresh)}")
 
     wrong = []
     for old_row, new_row in zip(published, fresh):
@@ -126,7 +130,7 @@ def main(readme, results, tolerance, block="benchmark"):
         for column, old, new in zip(header, old_row, new_row):
             spec = limits.get(column)
             if not (within(old, new, spec, column) if spec else old == new):
-                wrong.append(f"  {old_row[0]}, {column}: README {old!r}, run {new!r}")
+                wrong.append(f"  {old_row[0]}, {column}: {doc.name} {old!r}, run {new!r}")
     if wrong:
         fail("the table is not reproduced\n" + "\n".join(wrong))
     print(f"{block} table reproduced: {len(published)} rows")
@@ -137,8 +141,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if not args:
         main(here.parent / "README.md", here / "results.md", here / "tolerance.json")
-        main(here.parent / "README.md", here / "plain.md", here / "tolerance-plain.json", "plain")
+        main(here / "REPORT.md", here / "plain.md", here / "tolerance-plain.json", "plain")
     elif len(args) in (3, 4):
         main(*map(Path, args[:3]), *args[3:])
     else:
-        fail("expected no arguments, or README.md results.md tolerance.json [block]")
+        fail("expected no arguments, or published.md results.md tolerance.json [block]")

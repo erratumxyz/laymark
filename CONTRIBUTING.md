@@ -1,6 +1,6 @@
 # Contributing
 
-Open an issue before a large change. Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in an issue.
+If you use laymark, we would love to hear what for, and what it got wrong. Open an issue with a contract it misreads and we will take a look. Pull requests are welcome. Open an issue before a large change. Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in an issue.
 
 A pull request passes these:
 
