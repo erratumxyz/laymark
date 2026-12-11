@@ -87,7 +87,7 @@ We scored laymark and three rival tools on 1,490 contracts verified on Sourcify 
 <!-- benchmark:start -->
 | Tool | Version | Score | 95% CI | Time (relative) |
 | --- | --- | ---: | ---: | ---: |
-| laymark | 0.1.0 | 93.3 | 91.7, 94.6 | 1.00x |
+| laymark | 0.1.1 | 93.3 | 91.7, 94.6 | 1.00x |
 | Gigahorse | 96a8bb7 | 79.5 | 74.4, 84.4 | 230x |
 | heimdall-rs | 0.9.3 | 69.9 | 63.9, 76.1 | 13x |
 | evmole | 0.10.1 | 68.5 | 63.3, 73.9 | 0.59x |
