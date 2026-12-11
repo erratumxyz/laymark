@@ -5,10 +5,12 @@
   </picture>
 </p>
 
+<p align="center">Storage layout from deployed EVM bytecode.</p>
+
 <p align="center">
-  <a href="https://github.com/erratumxyz/laymark/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/erratumxyz/laymark/ci.yml?branch=main&style=flat-square&labelColor=141210&color=5D564C"></a>
-  <a href="https://github.com/erratumxyz/laymark/releases"><img alt="Release" src="https://img.shields.io/github/v/release/erratumxyz/laymark?style=flat-square&labelColor=141210&color=5D564C"></a>
-  <a href="#licence"><img alt="Licence" src="https://img.shields.io/badge/licence-Apache--2.0%20OR%20MIT-5D564C?style=flat-square&labelColor=141210"></a>
+  <a href="https://github.com/erratumxyz/laymark/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/actions/workflow/status/erratumxyz/laymark/ci.yml?branch=main&style=flat-square&labelColor=5D564C&color=D9D0C0"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/erratumxyz/laymark/ci.yml?branch=main&style=flat-square&labelColor=141210&color=5D564C"></picture></a>
+  <a href="https://github.com/erratumxyz/laymark/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/github/v/release/erratumxyz/laymark?style=flat-square&labelColor=5D564C&color=D9D0C0"><img alt="Release" src="https://img.shields.io/github/v/release/erratumxyz/laymark?style=flat-square&labelColor=141210&color=5D564C"></picture></a>
+  <a href="#licence"><picture><source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/licence-Apache--2.0%20OR%20MIT-D9D0C0?style=flat-square&labelColor=5D564C"><img alt="Licence" src="https://img.shields.io/badge/licence-Apache--2.0%20OR%20MIT-5D564C?style=flat-square&labelColor=141210"></picture></a>
 </p>
 
 ---
@@ -17,7 +19,7 @@ Point laymark at a contract's runtime bytecode and it tells you where every vari
 
 ## Install
 
-On macOS and Linux, the installer from the latest release picks the build for your machine and puts `laymark` in `~/.cargo/bin` (it needs `curl`, and `xz` on Linux):
+On macOS and Linux, the installer from the latest release picks the build for your machine, puts `laymark` in `$CARGO_HOME/bin` (`~/.cargo/bin` by default) and adds that folder to your shell profile, so open a new shell or run `source ~/.cargo/env` before the first use. It needs `curl`, and `xz` on Linux (`apt-get install xz-utils`):
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/erratumxyz/laymark/releases/latest/download/laymark-installer.sh | sh
@@ -58,12 +60,14 @@ slot  offset  width  kind       readers  writers
 0x4        0     32  map              3        3
 ```
 
-Or hand it bytecode directly, as hex, `@file`, or `-` for stdin. Without `--table` you get JSON, with the full selector lists:
+Without `--table` you get JSON, with the full selector lists (slots shortened here, and only the first of the five variables shown):
 
 ```console
-$ laymark @examples/Packed.hex
-[{"slot":"0x0000…0000","offset":0,"width":20,"kind":"scalar","readers":["0x3825d828",…],"writers":["0x3825d828"]},…]
+$ laymark --rpc https://ethereum-rpc.publicnode.com 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2
+[{"slot":"0x0000…0000","offset":0,"width":32,"kind":"bytes","readers":["0x06fdde03"],"writers":[]},…]
 ```
+
+Or hand it bytecode directly, as hex, `@file`, or `-` for stdin.
 
 It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy. It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
 
@@ -82,17 +86,19 @@ Proxies, empty answers, the output fields and the budgets are there too, and `la
   </picture>
 </p>
 
-We scored laymark and three rival tools on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains, each labelled with the compiler's own storage layout. A variable counts by how rare it is across the set, every wrong extra variable costs one, and the table is the mean over contracts, so a tool that guesses too much loses points. On the headline laymark leads the best rival, Gigahorse, by 13.8 points (95% CI 9.7, 18.3; near-duplicate contracts are resampled together).
+We scored laymark and three rival tools on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains, each labelled with the compiler's own storage layout, keeping a variable only when an external function reads or writes it. A variable counts by how rare it is across the set, every wrong extra variable costs one, and the table is the mean over contracts, so a tool that guesses too much loses points. On the headline laymark leads the best rival, Gigahorse, by 13.8 points (95% CI 9.7, 18.3; near-duplicate contracts are resampled together). Plainly, laymark has precision 94.8, recall 96.5 and F1 95.6, and Gigahorse 95.4, 85.7 and 90.3: Gigahorse's precision is slightly higher, and laymark's lead comes from recall.
 
 <!-- benchmark:start -->
-| Tool | Version | Score | 95% CI | Time (relative) |
-| --- | --- | ---: | ---: | ---: |
-| laymark | 0.1.1 | 93.3 | 91.7, 94.6 | 1.00x |
-| Gigahorse | 96a8bb7 | 79.5 | 74.4, 84.4 | 230x |
-| heimdall-rs | 0.9.3 | 69.9 | 63.9, 76.1 | 13x |
-| evmole | 0.10.1 | 68.5 | 63.3, 73.9 | 0.59x |
-| laymark minus Gigahorse | | 13.8 | 9.7, 18.3 | |
+| Tool | Score | 95% CI | Time (relative) |
+| --- | ---: | ---: | ---: |
+| laymark | 93.3 | 91.7, 94.6 | 1.00x |
+| Gigahorse | 79.5 | 74.4, 84.4 | ≤230x |
+| heimdall-rs | 69.9 | 63.9, 76.1 | 13x |
+| evmole | 68.5 | 63.3, 73.9 | 0.59x |
+| laymark minus Gigahorse | 13.8 | 9.7, 18.3 | |
 <!-- benchmark:end -->
+
+The table runs laymark at the 40 ms budget of `--serve`, which cut 763 of the 1,490 contracts short (51%); with no cut-off (`--steps 100000000`) it scores 93.1. On the full headline (1,724 contracts) laymark scores 91.3, 13.5 ahead of Gigahorse; on the shipped headline without its 278 near-duplicates of development contracts, 92.5, 16.4 ahead.
 
 Time is the median per contract, relative to laymark, and Gigahorse's ratio is an upper bound because it ran beside other work. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark does not lead (evmole is faster, Vyper scores lower) and how to rerun the table.
 
@@ -103,3 +109,5 @@ Time is the median per contract, relative to laymark, and Gigahorse's ratio is a
 ## Say hello
 
 If you use laymark, we would love to hear what for, and what it got wrong. Open an issue with a contract it misreads and we will take a look. Pull requests welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change needs to pass.
+
+laymark is made by [Erratum](https://github.com/erratumxyz).
