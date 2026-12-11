@@ -108,4 +108,4 @@ jobs:
       # Scores and intervals are seeded, so they must match; the time column is machine-dependent
       # on shared runners, so it is shown in the summary above but not gated here.
       - run: python3 benchmark/check.py README.md benchmark/results.md benchmark/tolerance-ci.json
-      - run: python3 benchmark/check.py README.md benchmark/plain.md benchmark/tolerance-plain.json plain
+      - run: python3 benchmark/check.py benchmark/REPORT.md benchmark/plain.md benchmark/tolerance-plain.json plain
