@@ -17,6 +17,8 @@ const POOL_IMPL: &str = "0xa4e46b4f701c62e14df11b48dce76a7d793cd6d7";
 const COMET_PROXY: &str = "0xc3d688b66703497daa19211eedff47f25384cdc3";
 const ROUTER: &str = "0x7a250d5630b4cf539739df2c5dacb4c659f2488d";
 const WALLET: &str = "0x000000000000000000000000000000000000dead";
+/// `tests/fixtures/needs_long_budget.hex`, served by the mock chain.
+const SLOW: &str = "0x5555555555555555555555555555555555555555";
 const DELEGATED: &str = "0x2222222222222222222222222222222222222222";
 const OPENZEPPELIN_SLOT: &str =
     "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3";
@@ -128,6 +130,7 @@ fn chain() -> String {
         fixture("tests/fixtures/proxy_eip1967_comet.hex"),
     );
     put(ROUTER, fixture("tests/fixtures/uniswap_v2_router.hex"));
+    put(SLOW, fixture("tests/fixtures/needs_long_budget.hex"));
     put(DELEGATED, format!("ef0100{}", &POOL_CLONE[2..]));
     c.storage.insert(
         (USDC_PROXY.into(), OPENZEPPELIN_SLOT.into()),
@@ -874,4 +877,118 @@ fn block_without_rpc_is_an_error_and_long_arguments_are_cut_short_in_errors() {
         "{} bytes: {err}",
         err.len()
     );
+}
+
+// The default budget. `needs_long_budget.hex` is cut short at 2000 ms in a release build and in a
+// debug build alike, and the note the command line and the MCP server print names the budget they
+// used, so those tests read the default from that note instead of racing the clock. `--serve` and
+// the library print no note: their 40 ms default is pinned by the unit tests in `src/main.rs` and
+// by `Options::new()` below, and the tests here show that a flag overrides it.
+
+fn slow_hex() -> String {
+    fixture("tests/fixtures/needs_long_budget.hex")
+}
+
+fn variables_len(v: &Value) -> usize {
+    v["variables"].as_array().unwrap().len()
+}
+
+#[test]
+fn the_command_line_gives_one_contract_two_seconds() {
+    let hex = slow_hex();
+    // Code on the command line.
+    let out = laymark(None, &[&hex]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        stderr(&out).contains("hit its 2000 ms budget"),
+        "{}",
+        stderr(&out)
+    );
+    // An address read through --rpc.
+    let url = chain();
+    let out = laymark(Some(&url), &[SLOW]);
+    assert!(
+        stderr(&out).contains("hit its 2000 ms budget"),
+        "{}",
+        stderr(&out)
+    );
+    // --budget-ms overrides it, and the note names the budget that was used.
+    let out = laymark(None, &["--budget-ms", "40", &hex]);
+    assert!(
+        stderr(&out).contains("hit its 40 ms budget"),
+        "{}",
+        stderr(&out)
+    );
+    let out = laymark(None, &["--budget-ms", "2500", &hex]);
+    assert!(
+        stderr(&out).contains("hit its 2500 ms budget"),
+        "{}",
+        stderr(&out)
+    );
+    // --steps replaces it.
+    let out = laymark(None, &["--steps", "1000", &hex]);
+    assert!(
+        stderr(&out).contains("its 1000-step budget"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn serve_is_cut_short_by_default_and_a_flag_overrides_it() {
+    let input = format!("{}\n", slow_hex());
+    let lines = serve(&[], &input);
+    assert_eq!(lines[0]["truncated"], true, "{}", lines[0]);
+    // A budget far above what the work needs finishes it, so the default is a budget and not a
+    // limit on the work.
+    let lines = serve(&["--budget-ms", "1000000"], &input);
+    assert_eq!(lines[0]["truncated"], false, "{}", lines[0]);
+    assert_eq!(variables_len(&lines[0]), 10, "{}", lines[0]);
+    let lines = serve(&["--steps", "1000"], &input);
+    assert_eq!(lines[0]["truncated"], true, "{}", lines[0]);
+}
+
+#[test]
+fn mcp_gives_one_contract_two_seconds_and_budget_ms_overrides_it() {
+    let url = chain();
+    let hex = slow_hex();
+    let replies = mcp(
+        &[
+            tool(1, "storage_layout", json!({"bytecode": hex})),
+            tool(
+                2,
+                "storage_layout",
+                json!({"bytecode": hex, "budget_ms": 40}),
+            ),
+            tool(
+                3,
+                "storage_layout_at",
+                json!({"rpc_url": url, "address": SLOW}),
+            ),
+            tool(
+                4,
+                "storage_layout_at",
+                json!({"rpc_url": url, "address": SLOW, "budget_ms": 40}),
+            ),
+        ],
+        true,
+    );
+    for (i, ms) in [(0, 2000), (1, 40), (2, 2000), (3, 40)] {
+        let r = &replies[i]["result"]["structuredContent"];
+        assert_eq!(r["truncated"], true, "{i}: {r}");
+        let note = r["note"].as_str().unwrap();
+        assert!(note.contains(&format!("its {ms} ms budget")), "{i}: {r}");
+    }
+}
+
+#[test]
+fn the_library_keeps_forty_milliseconds_and_with_budget_ms_overrides_it() {
+    let code = laymark::hex_decode(&slow_hex()).unwrap();
+    assert_eq!(laymark::Options::new().budget_ms, 40);
+    assert_eq!(laymark::Options::default(), laymark::Options::new());
+    assert!(laymark::recover(&code).unwrap().truncated);
+    let longer = laymark::Options::new().with_budget_ms(1_000_000);
+    let layout = laymark::recover_with(&code, &longer).unwrap();
+    assert!(!layout.truncated);
+    assert_eq!(layout.variables.len(), 10);
 }

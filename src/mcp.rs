@@ -41,7 +41,7 @@ width (bytes), kind (scalar, map, dyn_array, bytes), readers and writers. Reader
 a signature database to name the function. The result also has truncated (true when the analysis budget \
 ran out, so the layout may be incomplete) and, when there is something to know, note (the code looks \
 like a proxy, or has no storage variables). An empty variables list is never silent: read note.";
-    let budget = "Analysis budget in milliseconds, 1 to 10000 (default 40). A larger budget finds more \
+    let budget = "Analysis budget in milliseconds, 1 to 10000 (default 2000). A larger budget finds more \
 on big contracts and gives steadier output; truncated says when it ran out.";
     json!([
         {
@@ -104,7 +104,7 @@ fn boolean(args: &Value, name: &str) -> Result<bool, String> {
 
 fn budget_ms(args: &Value) -> Result<u64, String> {
     match args.get("budget_ms") {
-        None | Some(Value::Null) => Ok(Options::default().budget_ms),
+        None | Some(Value::Null) => Ok(analyze::SINGLE_BUDGET_MS),
         Some(v) => match v.as_u64() {
             Some(n) if (1..=10_000).contains(&n) => Ok(n),
             _ => Err(bad(
@@ -251,5 +251,24 @@ pub fn serve() {
         {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_budget_ms_gets_two_seconds() {
+        assert_eq!(budget_ms(&json!({})), Ok(2000));
+        assert_eq!(budget_ms(&json!({"budget_ms": null})), Ok(2000));
+    }
+
+    #[test]
+    fn budget_ms_overrides_the_default() {
+        assert_eq!(budget_ms(&json!({"budget_ms": 40})), Ok(40));
+        assert_eq!(budget_ms(&json!({"budget_ms": 10000})), Ok(10000));
+        assert!(budget_ms(&json!({"budget_ms": 0})).is_err());
+        assert!(budget_ms(&json!({"budget_ms": 10001})).is_err());
     }
 }
