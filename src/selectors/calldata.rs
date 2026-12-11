@@ -1,5 +1,5 @@
 // Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
-// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+// MIT licence (LICENSE-evmole in the repository root).
 
 use super::Label;
 use crate::evm::{U256, calldata::CallData, element::Element};

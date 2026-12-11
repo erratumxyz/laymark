@@ -12,7 +12,7 @@ use std::time::Instant;
 pub enum Budget {
     /// Wall-clock milliseconds.
     Millis(u64),
-    /// Steps of work (about one per interpreted instruction), counted the same on every machine.
+    /// Steps of work (about one per interpreted instruction).
     Steps(u64),
 }
 

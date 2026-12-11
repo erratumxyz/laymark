@@ -233,4 +233,4 @@ Because the endpoint can come from an untrusted caller, both `--rpc` and `storag
 
 ## Versions
 
-laymark is 0.x. The JSON fields, the exit codes, the library API and the MCP tool names may change between minor versions (0.1 to 0.2); the release notes list every change.
+laymark is 0.x. The JSON fields and the MCP tool names may change between minor versions (0.1 to 0.2), and the release notes list the changes.
