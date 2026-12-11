@@ -2,7 +2,7 @@
 """Score storage-layout predictions against compiler-output labels.
 
 usage: score.py data.jsonl name=preds.jsonl ... [--ref laymark] [--json out.json] [--table out.md]
-       [--versions name=version ...] [--plain-table out.md] [--drop id,id,...]
+       [--versions name=version ...] [--plain-table out.md] [--drop id,id,...] [--ignore-kind]
 
 Per contract, every true variable (slot, offset, width, kind) weighs 1/df, df being the number of
 benchmark contracts whose layout holds that same tuple, and every predicted tuple that is not
@@ -18,10 +18,12 @@ Slices: headline, legacy and via_ir (the headline split by pipeline), namespaced
 whose layout holds an ERC-7201 namespace), compiler_unseen (headline contracts built with the newest
 solc releases), vyper and headline_unflagged (the headline without contracts whose selectors are close to a
 development contract's). --drop removes contracts from the set before scoring, for every tool.
+--ignore-kind matches on slot, offset and width only, so a wrong kind no longer costs a variable.
 
 Time is the median wall time per contract relative to the reference tool. A prediction file run
 elsewhere (Gigahorse needs Docker) carries ref_wall_ms, the reference tool's time on the same
-machine, and its ratio is taken against that.
+machine, and its ratio is taken against that and printed as an upper bound (with a leading "≤"),
+because that run shared the machine with other work.
 """
 import json
 import math
@@ -32,6 +34,7 @@ from collections import Counter, defaultdict
 from operator import itemgetter
 
 KINDS = {"scalar", "map", "dyn_array", "bytes"}
+IGNORE_KIND = False
 
 
 def norm(v):
@@ -46,7 +49,7 @@ def norm(v):
         off, w = 0, 32
     if not (0 <= off <= 31 and 1 <= w <= 32 and off + w <= 32):
         return None
-    return (slot, off, w, kind)
+    return (slot, off, w, "" if IGNORE_KIND else kind)
 
 
 def score(truth, pred, df):
@@ -169,6 +172,7 @@ def median(xs):
 
 def main():
     args = sys.argv[1:]
+    global IGNORE_KIND
     opts = {"--ref": None, "--json": None, "--table": None, "--plain-table": None, "--drop": ""}
     versions, tools, rest = {}, {}, []
     i = 0
@@ -177,6 +181,9 @@ def main():
         if a in opts:
             opts[a] = args[i + 1]
             i += 2
+        elif a == "--ignore-kind":
+            IGNORE_KIND = True
+            i += 1
         elif a == "--versions":
             i += 1
             while i < len(args) and not args[i].startswith("--"):
@@ -211,7 +218,7 @@ def main():
             ref_times[name] = median(refs)
     ref = opts["--ref"] or next(iter(tools))
     ratio = {n: (t / ref_times.get(n, times[ref]) if t is not None else None) for n, t in times.items()}
-    report = {"n": len(rows), "slices": {}, "median_ms": times, "time_relative": ratio}
+    report = {"n": len(rows), "versions": versions, "slices": {}, "median_ms": times, "time_relative": ratio}
     for s, f in SLICES.items():
         idx = [j for j, r in enumerate(rows) if f(r)]
         if not idx:
@@ -243,16 +250,19 @@ def main():
     pct = lambda x: f"{100 * x:.1f}"  # noqa: E731
 
     def rel(name):
-        return "n/a" if ratio[name] is None else (f"{ratio[name]:.0f}x" if ratio[name] >= 10 else f"{ratio[name]:.2f}x")
+        if ratio[name] is None:
+            return "n/a"
+        text = f"{ratio[name]:.0f}x" if ratio[name] >= 10 else f"{ratio[name]:.2f}x"
+        return "≤" + text if name in ref_times else text
 
     order = [ref] + sorted(rivals, key=lambda n: -h["tools"][n]["score"])
-    lines = ["| Tool | Version | Score | 95% CI | Time (relative) |", "| --- | --- | ---: | ---: | ---: |"]
+    lines = ["| Tool | Score | 95% CI | Time |", "| --- | ---: | ---: | ---: |"]
     for name in order:
         sc = h["tools"][name]
         lo, hi = sc["ci95_cluster"]
-        lines.append(f"| {name} | {versions.get(name, '')} | {pct(sc['score'])} | {pct(lo)}, {pct(hi)} | {rel(name)} |")
+        lines.append(f"| {name} | {pct(sc['score'])} | {pct(lo)}, {pct(hi)} | {rel(name)} |")
     m = h["minus"][best]
-    lines.append(f"| {ref} minus {best} | | {pct(m['diff'])} | {pct(m['ci95_cluster'][0])}, {pct(m['ci95_cluster'][1])} | |")
+    lines.append(f"| {ref} minus {best} | {pct(m['diff'])} | {pct(m['ci95_cluster'][0])}, {pct(m['ci95_cluster'][1])} | |")
     table = "\n".join(lines) + "\n"
     if opts["--table"]:
         open(opts["--table"], "w").write(table)

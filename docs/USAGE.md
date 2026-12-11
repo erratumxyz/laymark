@@ -13,18 +13,22 @@ The README has the install steps and the two commands most people start with. Th
 - [Repeatable runs](#repeatable-runs)
 - [As a library](#as-a-library)
 - [Use from an agent](#use-from-an-agent)
+- [Versions](#versions)
 
 ## Installing from an archive
 
-Check the archive against `sha256.sum` as the README shows, then unpack it and put the binary on your `PATH`:
+Check the archive against `sha256.sum` as the README shows. `shasum` also prints `WARNING: 1 line is improperly formatted`, because the file ends with a blank line; the line to look for is `laymark-…: OK`. Then unpack the archive and put the binary on your `PATH`. On macOS (Apple silicon here; the folder is named after the archive):
 
 ```sh
 tar -xJf laymark-aarch64-apple-darwin.tar.xz
+sudo mkdir -p /usr/local/bin      # it may not exist on Apple silicon
 sudo install laymark-aarch64-apple-darwin/laymark /usr/local/bin/
 laymark --version
 ```
 
-If macOS refuses a binary you downloaded in a browser, run `xattr -d com.apple.quarantine laymark` on it once. The installer script and `cargo install` do not need this.
+Without `sudo`, use `~/.local/bin` instead: `mkdir -p ~/.local/bin`, `install` into it, and add it to your `PATH`. On Linux the steps are the same with the Linux archive (`laymark-x86_64-unknown-linux-gnu.tar.xz`), and `tar -xJf` needs `xz` (`sudo apt-get install xz-utils` on Debian and Ubuntu).
+
+If macOS refuses a binary from an archive you downloaded in a browser, run `xattr -d com.apple.quarantine laymark` on it once. Archives fetched with `curl` or `gh`, the installer script and `cargo install` do not need this.
 
 On Windows, compare the output of `Get-FileHash laymark-x86_64-pc-windows-msvc.zip` with the line for that file in `sha256.sum` (the hash there is lowercase, PowerShell prints it uppercase), then unpack it and put `laymark.exe` in a folder on your `PATH`:
 
@@ -154,7 +158,7 @@ For a backfill that has to give the same bytes every time, count work instead of
 laymark --serve --steps 100000000 < codes.txt
 ```
 
-`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction, and counts them the same on any machine. The same bytecode with the same N gives the same output, byte for byte, on any run and any machine. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 contracts of the first benchmark set, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so `--serve`'s default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and 40 ms (the `--serve` default) leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
+`--steps N` budgets N steps of work across all of the analysis, about one per interpreted EVM instruction. The same bytecode, the same laymark version and the same N give the same output, byte for byte. Readers, writers and variables are sorted, so equal analyses are equal bytes. On the 371 contracts of the first benchmark set, 100 million steps matches an unbounded run on every one (30 million cuts 5 of them short, 10 million cuts 54), and this Mac runs about 14 million steps a second, so `--serve`'s default 40 ms is roughly 0.6 million. If you would rather keep time as the budget, `--budget-ms 5000` also matched an unbounded run on all 371; `--budget-ms 1000` left 3 contracts different, and 40 ms (the `--serve` default) leaves 83 (195 report `truncated`, and every one that differs is among them). A big budget costs time only on the few big contracts that use it: the set takes 32 s with no ceiling and 7.6 s at 40 ms.
 
 ## As a library
 
@@ -226,3 +230,7 @@ A call, and what comes back:
 `structuredContent` and the text hold the same JSON: `variables`, `truncated`, and a `note` when there is one (a proxy, no storage, a budget that ran out). `readers` and `writers` are 4-byte selectors without names, so a model that wants function names looks the selectors up. A bad argument comes back as a tool error that names it, for example `invalid argument "block": "banana" is not a block number (decimal or 0x hex) or one of latest, earliest, pending, safe, finalized`.
 
 Because the endpoint can come from an untrusted caller, both `--rpc` and `storage_layout_at` refuse a URL that resolves to a loopback, private, link-local or unique-local address, and do not follow redirects, so neither can be aimed at your own network or a cloud metadata service. Reaching a node on such an address, like a local devnet, is a server-side setting: whoever runs `laymark mcp` sets `LAYMARK_ALLOW_PRIVATE_RPC=1` in its environment, and a tool call cannot change it.
+
+## Versions
+
+laymark is 0.x. The JSON fields and the MCP tool names may change between minor versions (0.1 to 0.2), and the release notes list the changes.

@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-  # Lets the macOS job (skipped while the repository is private) be run by hand once it is public.
+  # Lets the whole workflow be run by hand from the Actions tab.
   workflow_dispatch:
 
 permissions:
@@ -75,8 +75,8 @@ jobs:
       - run: cargo +"$MSRV" build --locked --workspace
       - run: cargo +"$MSRV" test --locked --workspace
 
-  # GitHub gives private repos on the free plan no macOS runners, so this job runs only once the
-  # repository is public (tags included). While it is private the job shows as skipped.
+  # GitHub gives private repositories on the free plan no macOS runners, so this job runs only
+  # while the repository is public (tags included) and is skipped otherwise.
   # macos-15 is an Apple silicon image and the same label the release workflow builds on.
   test-macos:
     name: build and test (macos-15)
@@ -93,7 +93,7 @@ jobs:
       - run: cargo build --locked --workspace --release
       - run: cargo test --locked --workspace
 
-  # Arm Linux and Windows, which the next release adds if these pass. Each runs on the image the release builds on.
+  # Arm Linux and Windows, each on the image the release builds on.
   test-linux-arm:
     name: build and test (ubuntu-24.04-arm)
     runs-on: ubuntu-24.04-arm

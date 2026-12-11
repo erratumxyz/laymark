@@ -147,7 +147,7 @@ pub struct Options {
     /// can finish less in the same time, so two runs can differ on a few contracts.
     pub budget_ms: u64,
     /// A budget counted in steps of work (about one per interpreted instruction) instead of time. When set it replaces
-    /// `budget_ms`, and the same code with the same budget gives the same output on any machine.
+    /// `budget_ms`, and the same version with the same budget gives the same output.
     pub steps: Option<u64>,
 }
 

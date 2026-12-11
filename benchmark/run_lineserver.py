@@ -6,7 +6,8 @@ usage: run_lineserver.py data.jsonl out.jsonl [--timeout S] [--json-string] -- c
 One hex code per line in (or a JSON string with --json-string), one JSON line out: an array of
 variables, or the object `laymark --serve` writes ({"variables": [...]}, or {"error": "..."}).
 Timing covers the request and the response, after one warm-up request, one contract at a time.
-A contract that passes the ceiling gets an empty answer and the process is restarted.
+A contract that passes the ceiling gets an empty answer and the process is restarted. Each row also
+carries laymark's `truncated` flag (null for tools that do not report one).
 """
 import argparse, json, os, selectors, subprocess, sys, time
 
@@ -45,6 +46,7 @@ def main():
                 line = None
             dt = (time.perf_counter() - t0) * 1000
             err = None
+            truncated = None
             if line is None or line == "":
                 err = "timeout" if line is None else "crash"
                 p.kill(); p.wait(); p = start(cmd); pred = []
@@ -52,11 +54,12 @@ def main():
                 try:
                     pred = json.loads(line)
                     if isinstance(pred, dict):  # laymark --serve: {"variables": [...]} or {"error": "..."}
+                        truncated = pred.get("truncated")
                         pred = pred.get("variables") if "error" not in pred else None
                     if not isinstance(pred, list): pred, err = [], "not a list"
                 except Exception:
                     pred, err = [], "bad json"
-            fh.write(json.dumps({"i": i, "id": r.get("id", i), "vars": pred, "wall_ms": dt, "error": err}) + "\n")
+            fh.write(json.dumps({"i": i, "id": r.get("id", i), "vars": pred, "wall_ms": dt, "error": err, "truncated": truncated}) + "\n")
             fh.flush()
     p.stdin.close(); p.wait()
 

@@ -1,6 +1,6 @@
 [package]
 name = "laymark"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.90"
 description = "Recover the storage layout of an EVM contract from its runtime bytecode. Builds on evmole."
