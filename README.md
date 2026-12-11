@@ -72,7 +72,7 @@ Or hand it bytecode directly, as hex, `@file`, or `-` for stdin.
 It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy. It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
 
 - `laymark --serve` reads one bytecode per line and writes one JSON line each, for bulk runs: [Batches](docs/USAGE.md#batches).
-- `laymark mcp` is an MCP server on stdio, so an agent can ask for a layout by address: [Use from an agent](docs/USAGE.md#use-from-an-agent).
+- `laymark mcp` is an MCP server on stdio, so an agent can ask for a layout by address: [Use from an agent](docs/USAGE.md#use-from-an-agent). MCP Registry name: `mcp-name: io.github.erratumxyz/laymark`
 - `laymark::recover` is the Rust library call: [As a library](docs/USAGE.md#as-a-library).
 
 Proxies, empty answers, the output fields and the budgets are there too, and `laymark --help` lists every option.
@@ -104,7 +104,7 @@ Time is the median per contract, relative to laymark, and Gigahorse's ratio is a
 
 ## Licence
 
-[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. laymark builds on [evmole](https://github.com/cdump/evmole): its function-selector, argument and state-mutability extraction and the symbolic EVM come from evmole, and the storage pass starts from evmole's storage records. evmole's MIT licence is kept as [LICENSE-evmole](LICENSE-evmole), and each source file taken from evmole carries a header that says so and that it was modified.
+[Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. laymark builds on [evmole](https://github.com/cdump/evmole): its function-selector, argument and state-mutability extraction and the symbolic EVM come from evmole, and the storage pass starts from evmole's storage records. evmole's MIT licence is kept as [LICENSE-evmole](LICENSE-evmole), and each source file taken from evmole carries a header that says so, and says it was modified where laymark changed it.
 
 ## Say hello
 

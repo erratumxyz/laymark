@@ -31,8 +31,8 @@ Options:
       --budget-ms <MS>   analysis budget per contract in milliseconds (default: 2000; 40 with
                          --serve)
       --steps <N>        a budget counted in steps of work (about one per EVM instruction)
-                         instead of time: the same code and the same N give the same output
-                         on any machine
+                         instead of time: the same bytecode, laymark version and N give
+                         the same output
       --serve            read one hex code per line on stdin, write one JSON object per line
   -h, --help             print this help
   -V, --version          print the version
