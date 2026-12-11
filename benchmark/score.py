@@ -256,7 +256,7 @@ def main():
         return "≤" + text if name in ref_times else text
 
     order = [ref] + sorted(rivals, key=lambda n: -h["tools"][n]["score"])
-    lines = ["| Tool | Score | 95% CI | Time (relative) |", "| --- | ---: | ---: | ---: |"]
+    lines = ["| Tool | Score | 95% CI | Time |", "| --- | ---: | ---: | ---: |"]
     for name in order:
         sc = h["tools"][name]
         lo, hi = sc["ci95_cluster"]

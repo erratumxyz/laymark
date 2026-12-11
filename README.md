@@ -89,7 +89,7 @@ Proxies, empty answers, the output fields and the budgets are there too, and `la
 We scored laymark and three rival tools on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains, each labelled with the compiler's own storage layout, keeping a variable only when an external function reads or writes it. A variable counts by how rare it is across the set, every wrong extra variable costs one, and the table is the mean over contracts, so a tool that guesses too much loses points. On the headline laymark leads the best rival, Gigahorse, by 13.8 points (95% CI 9.7, 18.3; near-duplicate contracts are resampled together). Plainly, laymark has precision 94.8, recall 96.5 and F1 95.6, and Gigahorse 95.4, 85.7 and 90.3: Gigahorse's precision is slightly higher, and laymark's lead comes from recall.
 
 <!-- benchmark:start -->
-| Tool | Score | 95% CI | Time (relative) |
+| Tool | Score | 95% CI | Time |
 | --- | ---: | ---: | ---: |
 | laymark | 93.3 | 91.7, 94.6 | 1.00x |
 | Gigahorse | 79.5 | 74.4, 84.4 | ≤230x |
