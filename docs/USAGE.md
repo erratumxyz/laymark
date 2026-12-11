@@ -1,7 +1,8 @@
 # Using laymark
 
-The README has the install steps and the two commands most people start with. This page has the rest: what a layout is for, what laymark reads, what an empty answer means, proxies, the output, batches, repeatable runs, the library and the MCP server.
+The README has the install steps and the two commands most people start with. This page has the rest: installing from an archive, what a layout is for, what laymark reads, what an empty answer means, proxies, the output, batches, repeatable runs, the library and the MCP server.
 
+- [Installing from an archive](#installing-from-an-archive)
 - [What a layout is for](#what-a-layout-is-for)
 - [What it reads](#what-it-reads)
 - [An empty answer always says why](#an-empty-answer-always-says-why)
@@ -12,6 +13,25 @@ The README has the install steps and the two commands most people start with. Th
 - [Repeatable runs](#repeatable-runs)
 - [As a library](#as-a-library)
 - [Use from an agent](#use-from-an-agent)
+
+## Installing from an archive
+
+Check the archive against `sha256.sum` as the README shows, then unpack it and put the binary on your `PATH`:
+
+```sh
+tar -xJf laymark-aarch64-apple-darwin.tar.xz
+sudo install laymark-aarch64-apple-darwin/laymark /usr/local/bin/
+laymark --version
+```
+
+If macOS refuses a binary you downloaded in a browser, run `xattr -d com.apple.quarantine laymark` on it once. The installer script and `cargo install` do not need this.
+
+On Windows, compare the output of `Get-FileHash laymark-x86_64-pc-windows-msvc.zip` with the line for that file in `sha256.sum` (the hash there is lowercase, PowerShell prints it uppercase), then unpack it and put `laymark.exe` in a folder on your `PATH`:
+
+```powershell
+Expand-Archive laymark-x86_64-pc-windows-msvc.zip -DestinationPath laymark
+laymark\laymark.exe --version
+```
 
 ## What a layout is for
 

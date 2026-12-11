@@ -17,22 +17,32 @@ Point laymark at a contract's runtime bytecode and it tells you where every vari
 
 ## Install
 
-Prebuilt binaries for macOS (Apple silicon and Intel) and Linux (x86_64) are on the [releases page](https://github.com/erratumxyz/laymark/releases/latest). Download the archive for your machine and `sha256.sum`, check it, and put `laymark` on your `PATH`:
+On macOS and Linux, the installer from the latest release picks the build for your machine and puts `laymark` in `~/.cargo/bin` (it needs `curl`, and `xz` on Linux):
 
 ```sh
-shasum -a 256 -c --ignore-missing sha256.sum
-tar -xJf laymark-aarch64-apple-darwin.tar.xz
-sudo install laymark-aarch64-apple-darwin/laymark /usr/local/bin/
-laymark --version
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/erratumxyz/laymark/releases/latest/download/laymark-installer.sh | sh
 ```
-
-If macOS refuses a binary you downloaded in a browser, run `xattr -d com.apple.quarantine laymark` on it once.
 
 Or build it from crates.io (Rust 1.90 or newer):
 
 ```sh
 cargo install --locked laymark
 ```
+
+Or take an archive from the [releases page](https://github.com/erratumxyz/laymark/releases/latest) and check it against `sha256.sum`:
+
+- `laymark-aarch64-apple-darwin.tar.xz`: macOS, Apple silicon
+- `laymark-x86_64-apple-darwin.tar.xz`: macOS, Intel
+- `laymark-x86_64-unknown-linux-gnu.tar.xz`: Linux, x86_64
+- `laymark-aarch64-unknown-linux-gnu.tar.xz`: Linux, arm64
+- `laymark-x86_64-pc-windows-msvc.zip`: Windows, x86_64
+
+```sh
+sha256sum -c --ignore-missing sha256.sum        # Linux
+shasum -a 256 -c --ignore-missing sha256.sum    # macOS
+```
+
+Unpack it and put `laymark` on your `PATH`; [docs/USAGE.md](docs/USAGE.md#installing-from-an-archive) has the steps, the Windows checksum and the macOS quarantine note.
 
 ## Use it
 
@@ -68,7 +78,7 @@ Proxies, empty answers, the output fields and the budgets are there too, and `la
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-dark.svg">
-    <img src="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-light.svg" alt="Bar chart of storage-layout scores with 95% intervals: laymark 93.3 (91.7 to 94.6); Gigahorse 79.5 (74.4 to 84.4); heimdall-rs 69.9 (63.9 to 76.1); evmole 68.5 (63.3 to 73.9). Median time per contract, relative to laymark at 17 ms: Gigahorse 230x, heimdall-rs 13x, evmole 0.59x." width="600">
+    <img src="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-light.svg" alt="Bar chart of storage-layout scores with 95% intervals on 1,490 contracts: laymark 93.3 (91.7 to 94.6); Gigahorse 79.5 (74.4 to 84.4); heimdall-rs 69.9 (63.9 to 76.1); evmole 68.5 (63.3 to 73.9)." width="600">
   </picture>
 </p>
 
@@ -89,3 +99,7 @@ Time is the median per contract, relative to laymark, and Gigahorse's ratio is a
 ## Licence
 
 [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. laymark builds on [evmole](https://github.com/cdump/evmole): its function-selector, argument and state-mutability extraction and the symbolic EVM come from evmole, and the storage pass starts from evmole's storage records. evmole's MIT licence is kept as [LICENSE-evmole](LICENSE-evmole), and each source file taken from evmole carries a header that says so and that it was modified.
+
+## Say hello
+
+If you use laymark, we would love to hear what for, and what it got wrong. Open an issue with a contract it misreads and we will take a look. Pull requests welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has the checks a change needs to pass.
