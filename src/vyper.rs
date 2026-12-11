@@ -608,12 +608,12 @@ mod tests {
     fn predict_stops_at_the_deadline() {
         let code = adversarial(6000);
         // A deadline already in the past: predict must bail instead of grinding through the blob.
-        crate::deadline::set_global(Some(Instant::now() - Duration::from_millis(1)));
+        crate::deadline::start(crate::deadline::Budget::Millis(0));
         let start = Instant::now();
         let _ = predict(&code);
         let elapsed = start.elapsed();
         let hit = crate::deadline::was_hit();
-        crate::deadline::set_global(None);
+        crate::deadline::clear();
         assert!(hit, "the deadline was not observed");
         assert!(
             elapsed < Duration::from_secs(3),
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn origin_walk_is_bounded() {
-        crate::deadline::set_global(None);
+        crate::deadline::clear();
         // Index 0 is the producing PUSH; a run of DUP1s (which origin steps through at depth 0)
         // sits between it and the start of the walk.
         let dup = |n: usize| {

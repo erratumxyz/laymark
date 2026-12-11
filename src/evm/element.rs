@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 use crate::evm::U256;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

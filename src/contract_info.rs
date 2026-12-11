@@ -1,3 +1,6 @@
+// Derived from evmole (https://github.com/cdump/evmole), copyright (c) 2023 Maxim Andreev,
+// MIT licence (LICENSE-evmole in the repository root). Modified for laymark.
+
 use crate::{CborMetadata, DynSolType, ProxySource, Selector, StateMutability, StorageRecord};
 use crate::{
     arguments::function_arguments,
@@ -23,6 +26,7 @@ pub enum SelectorDispatch {
 
 impl SelectorDispatch {
     /// Returns the stable lowercase representation used by language bindings.
+    #[allow(dead_code, reason = "kept from the ported evmole API")]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Abi => "abi",
@@ -32,6 +36,7 @@ impl SelectorDispatch {
 }
 
 /// Represents a selector-bearing smart contract entry point.
+#[allow(dead_code, reason = "kept from the ported evmole API")]
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Function {
@@ -68,6 +73,7 @@ pub struct Function {
 }
 
 /// Contains analyzed information about a smart contract
+#[allow(dead_code, reason = "kept from the ported evmole API")]
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Contract {
@@ -125,6 +131,7 @@ pub struct ContractInfoArgs<'a> {
     need_proxy: bool,
 }
 
+#[allow(dead_code, reason = "kept from the ported evmole API")]
 impl<'a> ContractInfoArgs<'a> {
     /// Creates a new instance of contract analysis configuration
     ///
@@ -261,8 +268,10 @@ pub fn contract_info(args: ContractInfoArgs) -> Contract {
     };
 
     if let Some(g) = crate::deadline::global() {
-        let now = std::time::Instant::now();
-        crate::deadline::set_local(Some(now + g.saturating_duration_since(now) * 2 / 5));
+        let now = crate::deadline::now();
+        // Two fifths of what is left, widened so that a budget near u64::MAX cannot wrap.
+        let stage = u64::try_from(u128::from(g.saturating_sub(now)) * 2 / 5).unwrap_or(u64::MAX);
+        crate::deadline::set_local(Some(now.saturating_add(stage)));
     }
     let functions = args.need_selectors.then(|| {
         let (selectors, _selectors_gas_used) =

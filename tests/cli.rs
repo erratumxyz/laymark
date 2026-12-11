@@ -1,4 +1,5 @@
 //! The binary: the README example and the MCP server.
+#![cfg(feature = "cli")]
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -43,6 +44,9 @@ fn bad_input_fails() {
         vec!["0xzz"],
         vec!["--budget-ms", "0", "0x00"],
         vec!["--nope"],
+        vec!["--serve", "--table"],
+        vec!["--serve", "0x00"],
+        vec!["--steps", "0", "0x00"],
     ] {
         let out = Command::new(BIN).args(&args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -61,14 +65,18 @@ fn stdin_and_serve() {
         &["--serve"],
         &format!("{}\nzz\n{}\n", code.trim(), code.trim()),
     );
-    let lines: Vec<&str> = std::str::from_utf8(&served.stdout)
+    let lines: Vec<serde_json::Value> = std::str::from_utf8(&served.stdout)
         .unwrap()
         .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(lines.len(), 3);
-    assert_eq!(lines[1], "[]");
+    assert_eq!(lines[1]["error"], "input is not hex");
     assert_eq!(lines[0], lines[2]);
-    assert_eq!(lines[0], std::str::from_utf8(&one.stdout).unwrap().trim());
+    // The variables are what the CLI prints, and nothing was cut short.
+    let cli: serde_json::Value = serde_json::from_slice(&one.stdout).unwrap();
+    assert_eq!(lines[0]["variables"], cli);
+    assert_eq!(lines[0]["truncated"], false);
 }
 
 #[test]

@@ -14,3 +14,34 @@ contract Namespaced {
     function x() external view returns (uint256) { return _s().x; }
 }
 ```
+
+Deployed code, read with `eth_getCode` on 2026-12-10, for the proxy tests:
+
+| File | Contract |
+| --- | --- |
+| `proxy_usdc.hex` | USDC's proxy on Ethereum, `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` (OpenZeppelin's slot from before EIP-1967) |
+| `usdc_implementation.hex` | the implementation it pointed to, `0x43506849d7c04f9138d1a2050bbf3a0c054402dd` |
+| `clone_aerodrome_pool.hex` | an Aerodrome pool on Base, `0xcDAC0d6c6C59727a65F871236188350531885C43`, an EIP-1167 minimal proxy |
+| `proxy_eip1967_comet.hex` | Compound's cUSDCv3 proxy on Ethereum, `0xc3d688B66703497DAA19211EEdff47f25384cdc3` (EIP-1967 slot) |
+| `uniswap_v2_router.hex` | the Uniswap V2 router on Ethereum, `0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D`: real code, no storage variables |
+
+`uups_small.hex` is not deployed code: it is the `Uups` contract below compiled with solc 0.8.27
+`--optimize --optimizer-runs 200 --bin-runtime` (893 bytes). It names the EIP-1967 slot and
+DELEGATECALLs in `upgradeToAndCall`, as a UUPS implementation does, but its fallback forwards
+nothing, so it must not be called a proxy.
+
+```solidity
+contract Uups {
+    bytes32 internal constant IMPL_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    address public owner;
+    uint256 public count;
+    function initialize(address o) external { require(owner == address(0), "init"); owner = o; }
+    function bump() external { count += 1; }
+    function upgradeToAndCall(address impl, bytes calldata data) external {
+        require(msg.sender == owner, "owner");
+        assembly { sstore(IMPL_SLOT, impl) }
+        if (data.length > 0) { (bool ok,) = impl.delegatecall(data); require(ok, "call"); }
+    }
+    function proxiableUUID() external pure returns (bytes32) { return IMPL_SLOT; }
+}
+```

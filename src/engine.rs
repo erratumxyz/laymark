@@ -3,10 +3,11 @@
 //! layout rules (packing, kinds, static reads, whole words, fields, fixed arrays, namespaced
 //! storage) and the Vyper reader.
 
-use crate::{arrays, df_table, fields, ns_table, vyper};
+use crate::{arrays, fields, ns_table, vyper};
 use std::collections::{HashMap, HashSet};
 
-use crate::{ContractInfoArgs, Selector, StorageRecord, contract_info};
+use crate::deadline::Budget;
+use crate::{ContractInfoArgs, Kind, Selector, StorageRecord, Variable, contract_info};
 use alloy_primitives::U256;
 
 /// Decodes hex with or without a `0x` prefix.
@@ -76,19 +77,6 @@ fn push_hex_bytes(bytes: &[u8], out: &mut String) {
     }
 }
 
-fn push_selectors(sels: &[Selector], out: &mut String) {
-    out.push('[');
-    for (i, sel) in sels.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push('"');
-        push_hex_bytes(sel, out);
-        out.push('"');
-    }
-    out.push(']');
-}
-
 /// Small values (< 2^16) that appear as a PUSH1..PUSH32 immediate. The labels keep only slots
 /// found this way (PUSH0 does not count), and declared slots are always small.
 fn push_small_values(code: &[u8]) -> HashSet<u32> {
@@ -111,36 +99,6 @@ fn push_small_values(code: &[u8]) -> HashSet<u32> {
                     if v < (1 << 16) {
                         out.insert(v as u32);
                     }
-                }
-            }
-            i += n;
-        }
-        i += 1;
-    }
-    out
-}
-
-/// Slots used as a mapping base by the pattern `PUSH S; PUSH1 0x20; MSTORE` (key at 0x00, slot
-/// at 0x20, then KECCAK256 over 0x40 bytes).
-fn map_pattern_slots(code: &[u8]) -> HashSet<u32> {
-    let mut out = HashSet::new();
-    let mut i = 0;
-    while i < code.len() {
-        let op = code[i];
-        if (0x60..=0x7f).contains(&op) {
-            let n = (op - 0x5f) as usize;
-            let end = i + 1 + n;
-            if end + 3 <= code.len() && n <= 4 {
-                let mut v: u64 = 0;
-                for b in &code[i + 1..end] {
-                    v = (v << 8) | *b as u64;
-                }
-                if v < (1 << 16)
-                    && code[end] == 0x60
-                    && code[end + 1] == 0x20
-                    && code[end + 2] == 0x52
-                {
-                    out.insert(v as u32);
                 }
             }
             i += n;
@@ -205,74 +163,6 @@ fn build_preds(records: &[StorageRecord]) -> Vec<Pred> {
         });
     }
     preds
-}
-
-/// Layouts are contiguous: every PUSH-immediate slot below the highest recovered slot that
-/// the analysis did not see is almost always a full-word scalar.
-/// A guessed variable earns 1/df when right and costs a full unit when wrong, so guess only
-/// when p / df > (1 - p) * S, with p the measured precision of gap guesses in such a context
-/// and S a typical contract score. Gaps are reliable where the analysis saw few slots (unused
-/// inherited variables) and unreliable where it saw most of them.
-fn gap_worth_it(slot: u32, kind: &str, neighbours: usize, dense: bool) -> bool {
-    thread_local! {
-        static S_EST: f64 = const { 0.2 };
-    }
-    let s_est = S_EST.with(|v| *v);
-    let p = if slot == 0 {
-        0.125
-    } else if dense {
-        0.5
-    } else if neighbours > 0 {
-        0.89
-    } else if slot < 12 {
-        0.94
-    } else if slot < 64 {
-        0.97
-    } else {
-        0.997
-    };
-    let table = if kind == "map" {
-        df_table::DF_MAP
-    } else {
-        df_table::DF_SCALAR32
-    };
-    let df = table.get(slot as usize).copied().unwrap_or(0).max(1) as f64;
-    p / df > (1.0 - p) * s_est
-}
-
-fn fill_gaps(preds: &mut Vec<Pred>, pushes: &HashSet<u32>, maps: &HashSet<u32>) {
-    let Some(mx) = preds.iter().map(|p| p.slot).max() else {
-        return;
-    };
-    let seen: HashSet<u32> = preds.iter().map(|p| p.slot).collect();
-    let dense = seen.len() as f64 / (mx as f64 + 1.0) > 0.5;
-    let mut gaps: Vec<u32> = pushes
-        .iter()
-        .copied()
-        .filter(|s| *s < mx && !seen.contains(s))
-        .collect();
-    gaps.sort_unstable();
-    for slot in gaps {
-        let kind = if maps.contains(&slot) {
-            "map"
-        } else {
-            "scalar"
-        };
-        let neighbours =
-            seen.contains(&(slot + 1)) as usize + (slot > 0 && seen.contains(&(slot - 1))) as usize;
-        if !gap_worth_it(slot, kind, neighbours, dense) {
-            continue;
-        }
-        preds.push(Pred {
-            slot,
-            offset: 0,
-            width: 32,
-            kind,
-            t: "gap".to_string(),
-            reads: vec![],
-            writes: vec![],
-        });
-    }
 }
 
 /// Within one slot, a scalar cannot run into the next scalar's offset: truncate its width.
@@ -1307,28 +1197,56 @@ fn fill_selectors(preds: &mut [Pred], records: &[StorageRecord]) {
     }
 }
 
-fn format_preds(preds: &[Pred]) -> String {
-    let mut out = String::from("[");
-    for (i, p) in preds.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push_str("{\"slot\":\"0x");
-        out.push_str(&format!("{:064x}", p.slot));
-        out.push_str("\",\"offset\":");
-        out.push_str(&p.offset.to_string());
-        out.push_str(",\"width\":");
-        out.push_str(&p.width.to_string());
-        out.push_str(",\"kind\":\"");
-        out.push_str(p.kind);
-        out.push_str("\",\"readers\":");
-        push_selectors(&p.reads, &mut out);
-        out.push_str(",\"writers\":");
-        push_selectors(&p.writes, &mut out);
-        out.push('}');
+fn kind_of(kind: &str) -> Kind {
+    match kind {
+        "map" => Kind::Map,
+        "dyn_array" => Kind::DynArray,
+        "bytes" => Kind::Bytes,
+        _ => Kind::Scalar,
     }
-    out.push(']');
-    out
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(2 + 2 * bytes.len());
+    push_hex_bytes(bytes, &mut s);
+    s
+}
+
+/// Selectors as sorted, deduplicated hex strings, so that output is byte-stable.
+fn selector_strings(sels: &[Selector]) -> Vec<String> {
+    let mut v: Vec<Selector> = sels.to_vec();
+    v.sort_unstable();
+    v.dedup();
+    v.iter().map(|s| hex_of(s)).collect()
+}
+
+fn variable(
+    slot: &[u8; 32],
+    offset: u8,
+    width: u8,
+    kind: &str,
+    r: &[Selector],
+    w: &[Selector],
+) -> Variable {
+    Variable {
+        slot: hex_of(slot),
+        offset,
+        width,
+        kind: kind_of(kind),
+        readers: selector_strings(r),
+        writers: selector_strings(w),
+    }
+}
+
+fn preds_to_vars(preds: &[Pred]) -> Vec<Variable> {
+    preds
+        .iter()
+        .map(|p| {
+            let mut slot = [0u8; 32];
+            slot[28..].copy_from_slice(&p.slot.to_be_bytes());
+            variable(&slot, p.offset, p.width, p.kind, &p.reads, &p.writes)
+        })
+        .collect()
 }
 
 /// Vyper's nonreentrant lock at slot 0: `sload(0) == 2` guards and `sstore(0, 2)` locks
@@ -1347,33 +1265,36 @@ fn text_word(w: &[u8; 32]) -> bool {
         && w.iter().filter(|c| **c == 0 || pr(**c)).count() >= 28
 }
 
-/// Recovers the layout of `code` as a JSON array, with the analysis held to `budget_ms`.
-pub fn recover_json(code: &[u8], budget_ms: u64) -> String {
+/// Recovers the variables of `code`, with the analysis held to `budget`. The flag is true when
+/// the budget ran out before the analysis finished.
+pub fn recover(code: &[u8], budget: Budget) -> (Vec<Variable>, bool) {
     if code.is_empty() {
-        return "[]".to_string();
+        return (Vec::new(), false);
     }
     // Set the budget before any analysis, the Vyper path included, so an adversarial input on
-    // that path is held to the same wall-clock deadline as the Solidity one.
-    crate::deadline::set_global(Some(
-        std::time::Instant::now() + std::time::Duration::from_millis(budget_ms),
-    ));
+    // that path is held to the same deadline as the Solidity one.
+    crate::deadline::start(budget);
+    let mut vars = recover_vars(code);
+    // Slot order, then offset: the same analysis reads the same wherever it ran.
+    vars.sort_by(|a, b| (&a.slot, a.offset).cmp(&(&b.slot, b.offset)));
+    (vars, crate::deadline::was_hit())
+}
+
+fn recover_vars(code: &[u8]) -> Vec<Variable> {
     if vyper::looks_vyper(code) {
-        let mut out = String::from("[");
         let mut vp = vyper::predict(code);
         if vyper_slot0_lock(code) {
             vp.retain(|p| p.0 != 0);
             vp.push((0, 32, "scalar"));
         }
-        for (i, (slot, w, kind)) in vp.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str(&format!(
-                "{{\"slot\":\"0x{slot:064x}\",\"offset\":0,\"width\":{w},\"kind\":\"{kind}\",\"readers\":[],\"writers\":[]}}"
-            ));
-        }
-        out.push(']');
-        return out;
+        return vp
+            .iter()
+            .map(|(slot, w, kind)| {
+                let mut s = [0u8; 32];
+                s[28..].copy_from_slice(&slot.to_be_bytes());
+                variable(&s, 0, *w, kind, &[], &[])
+            })
+            .collect();
     }
     let info = contract_info(ContractInfoArgs::new(code).with_storage());
     match info.storage {
@@ -1420,52 +1341,36 @@ pub fn recover_json(code: &[u8], budget_ms: u64) -> String {
                 expand_struct_arrays(&mut preds, &sarrs);
             }
             fill_selectors(&mut preds, &records);
-            let mut out = format_preds(&preds);
-            {
-                let hp = high_preds(&records, code);
-                if !hp.is_empty() {
-                    out.pop();
-                    // ASCII words (Synthetix-style `keccak(abi.encode("io.x.Account", id))`
-                    // preimages) are no slots.
-                    let hp: Vec<_> = hp
-                        .into_iter()
-                        .filter(|(slot, ..)| !text_word(slot))
-                        .collect();
-                    // A slot `(Y << 96) + small`, Y a small slot or another predicted slot, is a
-                    // packed (slot, key) word evmole read as a slot.
-                    let highs: Vec<U256> =
-                        hp.iter().map(|(s, ..)| U256::from_be_bytes(*s)).collect();
-                    let hp: Vec<_> = hp
-                        .into_iter()
-                        .filter(|(slot, ..)| {
-                            let h = U256::from_be_bytes(*slot);
-                            let y = h >> 96usize;
-                            let lo = h & ((U256::from(1) << 96usize) - U256::from(1));
-                            !(y > U256::ZERO
-                                && lo < U256::from(1u64 << 16)
-                                && (y < U256::from(1u64 << 16) || highs.contains(&y)))
-                        })
-                        .collect();
-                    for (i, (slot, off, w, kind)) in hp.iter().enumerate() {
-                        if i > 0 || out.len() > 1 {
-                            out.push(',');
-                        }
-                        out.push_str("{\"slot\":\"");
-                        push_hex_bytes(slot, &mut out);
-                        let (reads, writes) = hashed_selectors(&records, slot, *off);
-                        out.push_str(&format!(
-                            "\",\"offset\":{off},\"width\":{w},\"kind\":\"{kind}\",\"readers\":"
-                        ));
-                        push_selectors(&reads, &mut out);
-                        out.push_str(",\"writers\":");
-                        push_selectors(&writes, &mut out);
-                        out.push('}');
-                    }
-                    out.push(']');
+            let mut out = preds_to_vars(&preds);
+            let hp = high_preds(&records, code);
+            if !hp.is_empty() {
+                // ASCII words (Synthetix-style `keccak(abi.encode("io.x.Account", id))`
+                // preimages) are no slots.
+                let hp: Vec<_> = hp
+                    .into_iter()
+                    .filter(|(slot, ..)| !text_word(slot))
+                    .collect();
+                // A slot `(Y << 96) + small`, Y a small slot or another predicted slot, is a
+                // packed (slot, key) word evmole read as a slot.
+                let highs: Vec<U256> = hp.iter().map(|(s, ..)| U256::from_be_bytes(*s)).collect();
+                let hp: Vec<_> = hp
+                    .into_iter()
+                    .filter(|(slot, ..)| {
+                        let h = U256::from_be_bytes(*slot);
+                        let y = h >> 96usize;
+                        let lo = h & ((U256::from(1) << 96usize) - U256::from(1));
+                        !(y > U256::ZERO
+                            && lo < U256::from(1u64 << 16)
+                            && (y < U256::from(1u64 << 16) || highs.contains(&y)))
+                    })
+                    .collect();
+                for (slot, off, w, kind) in &hp {
+                    let (reads, writes) = hashed_selectors(&records, slot, *off);
+                    out.push(variable(slot, *off, *w, kind, &reads, &writes));
                 }
             }
             out
         }
-        None => "[]".to_string(),
+        None => Vec::new(),
     }
 }
