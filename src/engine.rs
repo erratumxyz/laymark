@@ -858,8 +858,57 @@ fn namespace_bases(consts: &[U256]) -> Vec<U256> {
         .collect()
 }
 
-/// Slots that recur as false positives, proxy/transient slots, or array data areas.
-fn junk_slot(slot: &[u8; 32]) -> bool {
+/// 32-byte constants that the analysis reads as hashed storage slots but that are not declared
+/// variables, one per line with a comment saying what each is. See `false_positive_slots.txt`.
+fn listed_false_positives() -> &'static Vec<U256> {
+    use std::sync::OnceLock;
+    static LIST: OnceLock<Vec<U256>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        include_str!("false_positive_slots.txt")
+            .lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| U256::from_str_radix(l, 16).expect("false_positive_slots.txt: bad hex"))
+            .collect()
+    })
+}
+
+/// `keccak256(abi.encode(key, slot))` for keys 0 to 3 and slots 0 to 255, and the word after each.
+/// That is where Solidity keeps `m[key]` of a mapping declared at `slot` when the key is a constant,
+/// and the second word of a value that spans two. The analysis reports the mapping at `slot`; the
+/// element is not a variable of its own.
+fn constant_key_elements() -> &'static HashSet<U256> {
+    use std::sync::OnceLock;
+    static SET: OnceLock<HashSet<U256>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut set = HashSet::new();
+        for key in 0u8..4 {
+            for slot in 0u8..=255 {
+                let mut w = [0u8; 64];
+                w[31] = key;
+                w[63] = slot;
+                let h = U256::from_be_bytes(alloy_primitives::keccak256(w).0);
+                set.insert(h);
+                set.insert(h + U256::from(1u8));
+            }
+        }
+        set
+    })
+}
+
+/// Slots that are not declared variables: library and proxy constants, array data areas.
+///
+/// Rules cover the shapes that recur, and `false_positive_slots.txt` lists the hash-like constants
+/// no rule describes (see [`junk_slot`]):
+/// * a small value: declared variables sit below 2^64;
+/// * a 4-byte seed packed under address(1), `2^96 | seed` (Solady's `_BALANCE_SLOT_SEED`,
+///   `_ROLE_SLOT_SEED`, ...);
+/// * a negative constant, a value with its top 4 bytes all 0xff (Solady's `_OWNER_SLOT`, `type(uint256).max`);
+/// * a packed flag word, `0x20` followed by 8 zero bytes;
+/// * the four EIP-1967 slots;
+/// * a constant-key mapping element (see [`constant_key_elements`]);
+/// * anything within 2^32 above keccak256(i) for i < 256 (array data areas).
+fn junk_by_rule(slot: &[u8; 32]) -> bool {
     use std::sync::OnceLock;
     static HASHES: OnceLock<Vec<U256>> = OnceLock::new();
     let hashes = HASHES.get_or_init(|| {
@@ -874,17 +923,23 @@ fn junk_slot(slot: &[u8; 32]) -> bool {
     if slot[..24].iter().all(|b| *b == 0) {
         return true;
     }
+    if slot[..19].iter().all(|b| *b == 0) && slot[19] == 1 && slot[20..28].iter().all(|b| *b == 0) {
+        return true;
+    }
     let hex: String = slot.iter().map(|b| format!("{:02x}", b)).collect();
     let junk = slot[..4].iter().all(|b| *b == 0xff)
         || (slot[0] == 0x20 && slot[1..9].iter().all(|b| *b == 0));
     let a = U256::from_be_bytes(*slot);
     junk || NOT_NAMESPACE.contains(&hex.as_str())
-        || include_str!("large_blacklist.txt")
-            .lines()
-            .any(|l| l.trim() == hex)
+        || constant_key_elements().contains(&a)
         || hashes
             .iter()
             .any(|h| a >= *h && a - *h < U256::from(1u64 << 32))
+}
+
+/// Slots that recur as false positives: [`junk_by_rule`], or one of the listed constants.
+fn junk_slot(slot: &[u8; 32]) -> bool {
+    junk_by_rule(slot) || listed_false_positives().contains(&U256::from_be_bytes(*slot))
 }
 
 const INITIALIZABLE_NS: &str = "f0c57e16840df040f15088dc2f81fe391c3923bec73e23a9662efc9c229c6a00";
@@ -1372,5 +1427,55 @@ fn recover_vars(code: &[u8]) -> Vec<Variable> {
             out
         }
         None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word(hex: &str) -> [u8; 32] {
+        U256::from_str_radix(hex, 16).unwrap().to_be_bytes::<32>()
+    }
+
+    #[test]
+    fn listed_false_positives_are_not_already_covered_by_a_rule() {
+        let list = listed_false_positives();
+        assert_eq!(list.len(), 13);
+        let unique: HashSet<&U256> = list.iter().collect();
+        assert_eq!(unique.len(), list.len(), "a value is listed twice");
+        for v in list {
+            assert!(
+                !junk_by_rule(&v.to_be_bytes::<32>()),
+                "{v:x} is covered by a rule: drop it from false_positive_slots.txt"
+            );
+            assert!(junk_slot(&v.to_be_bytes::<32>()));
+        }
+    }
+
+    #[test]
+    fn rules_cover_the_shapes_they_describe() {
+        // Solady seeds packed under address(1), a negative constant, a flag word, EIP-1967 rollback.
+        let seed: U256 = (U256::from(1u8) << 96usize) | U256::from(0x87a2_11a2u32);
+        assert!(junk_by_rule(&seed.to_be_bytes::<32>()));
+        assert!(!junk_by_rule(
+            &(seed + U256::from(1u64 << 32)).to_be_bytes::<32>()
+        ));
+        assert!(junk_by_rule(&word(&"f".repeat(64))));
+        assert!(junk_by_rule(&word(&format!("2{}fffffffe", "0".repeat(55)))));
+        assert!(junk_by_rule(&word(
+            "4910fdfa16fed3260ed0e7147f7cc6da11a60208b5b9406d12a635614ffd9143"
+        )));
+        // keccak256(abi.encode(0, 5)) and the word after keccak256(abi.encode(0, 1)).
+        assert!(junk_by_rule(&word(
+            "05b8ccbb9d4d8fb16ea74ce3c29a41f1b461fbdaff4714a0d9a8eb05499746bc"
+        )));
+        assert!(junk_by_rule(&word(
+            "a6eef7e35abe7026729641147f7915573c7e97b47efa546f5f6e3230263bcb4a"
+        )));
+        // A hashed slot with no such shape is a candidate variable.
+        assert!(!junk_slot(&word(
+            "02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800"
+        )));
     }
 }

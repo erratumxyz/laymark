@@ -29,6 +29,14 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace --release
       - run: cargo test --locked --workspace
+      # build.rs regenerates the three Vyper name tables from src/namedict/words.txt on a clean build.
+      # This test compares them with the pinned tables (count, order, keccak256 of the bytes), so a
+      # single differing byte fails here. It also fails if the test is renamed and runs nothing.
+      - name: name tables regenerate byte for byte
+        run: |
+          out=$(cargo test --locked --lib -- --exact vyper::tests::namedict_tables_are_the_pinned_ones 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          echo "$out" | grep -q 'test result: ok. 1 passed;'
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings

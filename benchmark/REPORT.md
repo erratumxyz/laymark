@@ -2,7 +2,7 @@
 
 The README table scores the 1,490 headline contracts of `data/holdout.jsonl`, which `run.sh` reruns from a fresh clone. This report covers the full benchmark: 1,788 labelled contracts, 1,724 of them in the headline, 41 Vyper and 23 namespaced extras. 1,509 of the 1,788 have every source file under an open-source licence identifier and ship in this repository; the rest are scored here and stay out. The design (called the registration below, though there is no outside registry) was written by us before any tool ran on a contract of this set and committed in `6608c4a` as [registration-2k.md](registration-2k.md). It has three dated amendments, two before the scored runs and one after, and none changes a label, a filter, a slice or a scoring rule: see [the file's history](https://github.com/erratumxyz/laymark/commits/main/benchmark/registration-2k.md) or `git diff 6608c4a HEAD -- benchmark/registration-2k.md`.
 
-The tables were measured on the 0.1.0 build; 0.1.1 and 0.1.2 have the same engine (their source differs from 0.1.0 only in comments). The other tools are Gigahorse `96a8bb7`, heimdall-rs 0.9.3 and evmole 0.10.1.
+The tables were measured on the 0.1.0 build; 0.1.1 and 0.1.2 have the same engine (their source differs from 0.1.0 only in comments), and 0.1.5 changes how the false-positive list is stored but not what laymark prints (see [About the false-positive list](#about-the-false-positive-list)). The other tools are Gigahorse `96a8bb7`, heimdall-rs 0.9.3 and evmole 0.10.1.
 
 This benchmark replaces the first one (371 shipped contracts (262 in the headline), 318 in the full headline, 471 in all), whose design is still in [PREREGISTRATION.md](PREREGISTRATION.md) and [EXTENSION-PREREGISTRATION.md](EXTENSION-PREREGISTRATION.md) and whose shipped rows are in `data/first/`. The two are compared at the end. That benchmark's extension did not run its registered Gigahorse comparison; this one runs Gigahorse on every contract.
 
@@ -267,6 +267,31 @@ With that contract left out for every tool, the full-set Vyper slice reads layma
 
 
 The first benchmark's numbers are as published in its report (its predictions for laymark, evmole and heimdall-rs were not shipped, only Gigahorse's, which are in `data/first/`), so they are quoted, not recomputed. The first benchmark's scores are on a different, smaller set, with different rarity weights, and are not comparable to the new ones point for point. The first benchmark also timed heimdall-rs through a sandbox launcher that cut its network and added about 1.3 s to each contract, so its heimdall-rs time ratio is too high; the new one is measured with no launcher.
+
+## About the false-positive list
+
+laymark's analysis sometimes reads a large constant in the bytecode as a hashed storage slot and reports a variable the contract does not declare. `junk_slot` in `src/engine.rs` drops those, mostly by rule: values below 2^64, `2^96 | seed` words from Solady's libraries, negative constants (top four bytes all ones), a `0x20` flag word, the four EIP-1967 slots, array data areas, and constant-key mapping elements (`keccak256(abi.encode(key, slot))` for keys 0 to 3 and slots 0 to 255). The 13 hash-like constants that no rule describes are listed in [`src/false_positive_slots.txt`](../src/false_positive_slots.txt), one per line with a comment giving its preimage: OpenZeppelin 5 AccessControl role slots, an entry of a mapping keyed by a bytes32 name, two Solady seeds a few bits above the small-value rule, a reentrancy lock slot, a packed word, and namespace bases that `src/ns_table.rs` already holds. Releases up to 0.1.4 carried 40 values in a file called `large_blacklist.txt`, with no comments. 27 of them are covered by a rule, and 0.1.5 states the rule instead. Its output is byte-identical to 0.1.4's, in `--steps 100000000` mode, on all 1,788 benchmark contracts, the first benchmark's 371, the 334 pooled and 461 solc 0.9.0 contracts of the extension, and 1,497 contracts from laymark's development data. A test fails if a listed value is also covered by a rule.
+
+When it was fixed: the 40 values were committed on 9 December 2026 at 20:15 UTC and pushed at 20:31 UTC. The first benchmark's design ([PREREGISTRATION.md](PREREGISTRATION.md)) is dated 03:06 UTC on 10 December, more than six and a half hours later, and the first scored run of the 1,788-contract set started at 04:08 UTC on 11 December, about 32 hours later. No value was added after a scored run. 39 of the 40 fire on at least one of the 1,226 contracts laymark was developed on, and the benchmarks exclude every development contract by runtime code and address. Near-duplicates of development contracts are kept and flagged, so a value that recurs in a development family can fire on a relative of it in the benchmark; on the shipped headline without near-duplicates (92.5 in the table above), the list changes the score by 0.1 points or less (92.63 against 92.57 at 40 ms in a re-run, 92.31 against 92.25 unbounded). This repository's history begins with 0.1.0 on 10 December, so those dates cannot be checked here: they come from the repository this one was developed in, which is not public, and they are as self-reported as the registration timestamps.
+
+What it does to the numbers: removing all 40 values of the 0.1.4 list (the 13 above and the 27 the rules now cover), in a local build that is not shipped, changes the answer for 11 of the 1,788 contracts (7 of the 1,509 shipped) when the analysis runs unbounded. It adds 16 variables, none of them in the labels, and removes none. Scored the way each table was measured (the 40 ms `--serve` setting, same machine, same build):
+
+| Published number | Published | All 40 values removed |
+| --- | ---: | ---: |
+| README headline, 1,490 contracts: laymark | 93.3 | 93.3 |
+| Lead over Gigahorse | 13.8 (9.7, 18.3) | 13.8 (9.7, 18.3) |
+| Plain precision, recall, F1 | 94.8, 96.5, 95.6 | 94.8, 96.5, 95.6 |
+| Shipped via-IR slice | 90.1 | 90.0 |
+| Shipped namespaced slice, 119 contracts | 73.5 | 73.0 |
+| Full headline, 1,724 contracts | 91.3 | 91.2 |
+| Full set, newest compilers: laymark; lead over Gigahorse | 90.0; 12.1 (7.1, 19.2) | 89.6; 11.7 (6.8, 18.7) |
+| Full set, namespaced, 170 contracts | 60.5 | 60.2 |
+| First benchmark headline, 262 contracts: laymark; lead | 93.6; 13.5 (9.9, 17.2) | 93.4; 13.3 (9.7, 16.9) |
+| First benchmark, namespaced, 35 contracts | 79.9 | 78.2 |
+| Extension, pooled 334 newer-compiler contracts; lead over evmole | 92.2; 20.9 (17.1, 24.9) | 92.1; 20.7 (16.9, 24.7) |
+| solc 0.9.0, 461 contracts; lead over evmole | 91.4; 28.5 (24.8, 32.3) | 91.4; 28.5 (24.8, 32.2) |
+
+The headlines move by at most 0.2 points; two runs of the same build differ by up to 0.1, and changing the time budget moves the first benchmark's headline by 0.3 (see the notes). Every interval that excluded zero still does. The largest change in any slice is 1.7 points, on the 35-contract namespaced slice of the first benchmark.
 
 ## Reproduce the table
 
