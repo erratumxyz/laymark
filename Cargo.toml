@@ -1,14 +1,14 @@
 [package]
 name = "laymark"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.90"
 description = "Recover the storage layout of an EVM contract from its runtime bytecode. Builds on evmole."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/erratumxyz/laymark"
 readme = "README.md"
-keywords = ["evm", "ethereum", "storage", "bytecode", "solidity"]
-categories = ["command-line-utilities", "development-tools"]
+keywords = ["evm", "ethereum", "solidity", "bytecode", "mcp"]
+categories = ["command-line-utilities", "development-tools::debugging"]
 exclude = ["/benchmark", "/assets", "/.github", "/rust-toolchain.toml", "/dist-workspace.toml"]
 
 [lints.rust]
