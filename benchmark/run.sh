@@ -4,7 +4,8 @@
 #
 # Needs: cargo, python3 (3.10 or newer), curl, and network access to fetch the rivals once.
 # Takes about 8 minutes, most of it heimdall-rs. Rival outputs land in benchmark/out/.
-# Gigahorse needs Docker and several hours, so its predictions ship in data/gigahorse.jsonl.
+# Gigahorse needs Docker and several hours, so its predictions ship in data/gigahorse.jsonl and its
+# time, from a run on its own over 300 of the contracts, in data/gigahorse-timing.jsonl.
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -f results.md plain.md
@@ -55,4 +56,5 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 python3 score.py "$data" laymark=out/laymark.jsonl Gigahorse=data/gigahorse.jsonl \
   heimdall-rs=out/heimdall.jsonl evmole=out/evmole.jsonl --ref laymark \
   --versions laymark=$version Gigahorse=96a8bb7 heimdall-rs=0.9.3 evmole=0.10.1 \
+  --timing Gigahorse=data/gigahorse-timing.jsonl \
   --json out/results.json --table results.md --plain-table plain.md
