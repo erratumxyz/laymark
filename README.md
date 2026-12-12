@@ -94,7 +94,7 @@ We scored laymark and three rival tools on 1,490 contracts verified on Sourcify 
 | Tool | Score | 95% CI | Time |
 | --- | ---: | ---: | ---: |
 | laymark | 93.3 | 91.7, 94.6 | 1.00x |
-| Gigahorse | 79.5 | 74.4, 84.4 | ≤230x |
+| Gigahorse | 79.5 | 74.4, 84.4 | 168x |
 | heimdall-rs | 69.9 | 63.9, 76.1 | 13x |
 | evmole | 68.5 | 63.3, 73.9 | 0.59x |
 | laymark minus Gigahorse | 13.8 | 9.7, 18.3 | |
@@ -102,7 +102,7 @@ We scored laymark and three rival tools on 1,490 contracts verified on Sourcify 
 
 The table runs laymark at the 40 ms budget of `--serve`, which cut 763 of the 1,490 contracts short (51%); with no cut-off (`--steps 100000000`) it scores 93.1. On the full headline (1,724 contracts) laymark scores 91.3, 13.5 ahead of Gigahorse; on the shipped headline without its 278 near-duplicates of development contracts, 92.5, 16.4 ahead.
 
-Time is the median per contract, relative to laymark, and Gigahorse's ratio is an upper bound because it ran beside other work. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark does not lead (evmole is faster, Vyper scores lower) and how to rerun the table.
+Time is the median per contract, relative to laymark. Gigahorse's comes from a run on its own over a sample of 300 of these contracts (3.1 s against laymark's 18.5 ms on them); the others are timed in the run. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark does not lead (evmole is faster, Vyper scores lower) and how to rerun the table.
 
 ## Licence
 

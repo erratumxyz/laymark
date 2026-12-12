@@ -2,7 +2,8 @@
 """Score storage-layout predictions against compiler-output labels.
 
 usage: score.py data.jsonl name=preds.jsonl ... [--ref laymark] [--json out.json] [--table out.md]
-       [--versions name=version ...] [--plain-table out.md] [--drop id,id,...] [--ignore-kind]
+       [--versions name=version ...] [--timing name=timing.jsonl ...] [--plain-table out.md]
+       [--drop id,id,...] [--ignore-kind]
 
 Per contract, every true variable (slot, offset, width, kind) weighs 1/df, df being the number of
 benchmark contracts whose layout holds that same tuple, and every predicted tuple that is not
@@ -24,6 +25,9 @@ Time is the median wall time per contract relative to the reference tool. A pred
 elsewhere (Gigahorse needs Docker) carries ref_wall_ms, the reference tool's time on the same
 machine, and its ratio is taken against that and printed as an upper bound (with a leading "≤"),
 because that run shared the machine with other work.
+--timing name=timing.jsonl replaces a tool's time with the wall_ms and ref_wall_ms of the contracts in
+that file (a sample of the set, timed on its own with the reference tool run right after on the same
+machine), and its ratio is printed without the "≤".
 """
 import json
 import math
@@ -174,7 +178,7 @@ def main():
     args = sys.argv[1:]
     global IGNORE_KIND
     opts = {"--ref": None, "--json": None, "--table": None, "--plain-table": None, "--drop": ""}
-    versions, tools, rest = {}, {}, []
+    versions, timing, tools, rest = {}, {}, {}, []
     i = 0
     while i < len(args):
         a = args[i]
@@ -189,6 +193,12 @@ def main():
             while i < len(args) and not args[i].startswith("--"):
                 k, v = args[i].split("=", 1)
                 versions[k] = v
+                i += 1
+        elif a == "--timing":
+            i += 1
+            while i < len(args) and not args[i].startswith("--"):
+                k, v = args[i].split("=", 1)
+                timing[k] = v
                 i += 1
         else:
             rest.append(a)
@@ -216,6 +226,16 @@ def main():
         refs = [p["ref_wall_ms"] for p in preds if p.get("ref_wall_ms") is not None]
         if refs:
             ref_times[name] = median(refs)
+        if name in timing:
+            ids = {r["id"] for r in rows}
+            sample = [p for p in map(json.loads, open(timing[name])) if p["id"] in ids]
+            times[name] = median([p["wall_ms"] for p in sample if p.get("wall_ms") is not None])
+            ref_times[name] = median([p["ref_wall_ms"] for p in sample if p.get("ref_wall_ms") is not None])
+            if times[name] is None or ref_times[name] is None:
+                sys.exit(f"score.py: the --timing file for {name} has no contract of this set with both wall_ms and ref_wall_ms")
+    unknown = [n for n in timing if n not in tools]
+    if unknown:
+        sys.exit(f"score.py: --timing names {', '.join(unknown)}, which is not a scored tool")
     ref = opts["--ref"] or next(iter(tools))
     ratio = {n: (t / ref_times.get(n, times[ref]) if t is not None else None) for n, t in times.items()}
     report = {"n": len(rows), "versions": versions, "slices": {}, "median_ms": times, "time_relative": ratio}
@@ -253,7 +273,7 @@ def main():
         if ratio[name] is None:
             return "n/a"
         text = f"{ratio[name]:.0f}x" if ratio[name] >= 10 else f"{ratio[name]:.2f}x"
-        return "≤" + text if name in ref_times else text
+        return "≤" + text if name in ref_times and name not in timing else text
 
     order = [ref] + sorted(rivals, key=lambda n: -h["tools"][n]["score"])
     lines = ["| Tool | Score | 95% CI | Time |", "| --- | ---: | ---: | ---: |"]
