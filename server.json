@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.erratumxyz/laymark",
+  "title": "laymark",
+  "description": "Recover an EVM contract's storage layout from bytecode, with the functions that read and write it.",
+  "repository": {
+    "url": "https://github.com/erratumxyz/laymark",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/erratumxyz/laymark",
+  "version": "0.1.4",
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "laymark",
+      "version": "0.1.4",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}
