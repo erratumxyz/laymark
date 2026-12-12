@@ -1,0 +1,27 @@
+# Constants the analysis can read as storage slots although no declared variable lives there.
+# src/engine.rs ignores each one. A value goes here when no rule in `junk_by_rule` describes it; a
+# test checks that no listed value is already covered by a rule. Each was collected as a false
+# positive on laymark's development contracts. Of the 13, only the two OpenZeppelin role slots
+# below (OPERATOR_ROLE and PAUSER_ROLE) change the output on a benchmark contract; the rest do not.
+# benchmark/REPORT.md, "About the false-positive list", has the numbers.
+#
+# One 32-byte value per line in hex, then `#` and what it is. The values are keccak256 outputs of
+# library constants and of constant-key mapping elements, so the hex says nothing by itself; the
+# comment gives the preimage. Rules cover the rest of the shapes that recur: values below 2^64,
+# 2^96 | a 4-byte seed (Solady's seeds), a top word of ones (negative constants), 0x20 followed by
+# zeros, the four EIP-1967 slots, the data areas of arrays at slots 0 to 255, and the constant-key
+# elements `keccak256(abi.encode(key, slot))` for keys 0 to 3 and slots 0 to 255.
+
+000000000000000000000000000000000000000000000005345cdf77eb68f44c  # Solady ERC20 `_TOTAL_SUPPLY_SLOT`: a 9-byte seed, just above the 2^64 rule.
+0000000000000000000000000000000000000000000000929eee149b4bd21268  # Solady ReentrancyGuard `_REENTRANCY_GUARD_SLOT`: a 9-byte seed, just above the 2^64 rule.
+4000000000000000000000a20d6e21d0e5255310ffffffffffffffffffffffff  # A packed word: a 0x40 flag byte, then slot 0xa20d6e21d0e5255310 (offset 8 of the namespace based at 0xa20d6e21d0e5255308 in ns_table.rs), then a 96-bit mask.
+405787fa12a823e0f2b7631cc41b3ba8828b3321ca811111fa75cd3aa3bb5acd  # keccak256(abi.encode(2)) - 1: one word below the data area of the array declared at slot 2.
+448256db8f8fb95ee3eaaf89c1051414494e85cebb6057fcf996cc3d0ccfb456  # `_roles[OPERATOR_ROLE]` of OpenZeppelin 5 AccessControl: keccak256(abi.encode(OPERATOR_ROLE, 0x02dd7bc7...6800)), the mapping at its ERC-7201 base.
+5e1358d18e2f22d9f7b5b2ce571845b90812696899eaa9f0525b422dc97c1400  # Base of a six-slot namespaced struct (ERC-7201 style, low byte 00) that ns_table.rs already holds, pushed as a constant.
+615f0f9e84155bea8cc509fe18befeb1baf65611e38a6ba60964480fb29dfd45  # `_roleMembers[DEFAULT_ADMIN_ROLE]._inner._positions` of OpenZeppelin 5 AccessControlEnumerable: keccak256(abi.encode(0, 0xc1f6fe24...2000)) + 1.
+740f710666bd7a12af42df98311e541e47f7fd33d382d11602457a6d540cbd63  # keccak256(abi.encode(bytes32("PRICE_ORACLE"), 2)): the entry "PRICE_ORACLE" of a mapping(bytes32 => ...) at slot 2.
+75442b0a96088b5456bc4ed01394c96a4feec0f883c9494257d76b96ab1c9b6b  # `_roles[PAUSER_ROLE]` of OpenZeppelin 5 AccessControl (see the line for OPERATOR_ROLE).
+863e98553d473a330f13570b828238eab81d26cbf5ccc0856a5fcff7a8742b56  # Base of a three-mapping namespaced struct that ns_table.rs already holds, pushed as a constant.
+8e94fed44239eb2314ab7a406345e6c5a8f0ccedf3b600de3d004e672c33abf4  # keccak256("ReentrancyGuard") - 1: an unstructured-storage reentrancy lock slot.
+b7db2dd08fcb62d0c9e08c51941cae53c267786a0b75803fb7960902fc8ef97d  # `_roles[DEFAULT_ADMIN_ROLE]` of OpenZeppelin 5 AccessControl (see the line for OPERATOR_ROLE).
+cb6c47b3daa6db10ae5e4ec1cf9f8100d11f82b57c506d550c00ec86c5cce1d2  # Base of a four-mapping namespaced struct that ns_table.rs already holds, pushed as a constant.

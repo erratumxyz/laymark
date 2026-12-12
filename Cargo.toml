@@ -1,6 +1,6 @@
 [package]
 name = "laymark"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.90"
 description = "Recover the storage layout of an EVM contract from its runtime bytecode. Builds on evmole."
@@ -38,6 +38,24 @@ minicbor = { version = "2.2", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", features = ["json"], optional = true }
+
+[build-dependencies]
+sha3 = { version = "0.11", default-features = false }
+
+# build.rs hashes about 600,000 names. Compiled unoptimised that takes several seconds. Optimising just
+# the two hashing crates brings it to about two, without the extra minute of CPU that optimising the
+# whole build-script graph (build-override) adds to every clean build.
+[profile.dev.package.sha3]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.release.package.sha3]
+opt-level = 3
+
+[profile.release.package.keccak]
+opt-level = 3
 
 [profile.release]
 lto = true

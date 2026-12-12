@@ -44,6 +44,8 @@ sha256sum -c --ignore-missing sha256.sum        # Linux
 shasum -a 256 -c --ignore-missing sha256.sum    # macOS
 ```
 
+From 0.1.5 on, each archive and the installer also carry a build attestation, which ties the file to the release workflow run that built it from the tagged source: `gh attestation verify <file> -R erratumxyz/laymark`.
+
 Unpack it and put `laymark` on your `PATH`; [docs/USAGE.md](docs/USAGE.md#installing-from-an-archive) has the steps, the Windows checksum and the macOS quarantine note.
 
 ## Use it
