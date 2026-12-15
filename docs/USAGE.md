@@ -43,7 +43,7 @@ A storage layout is what an indexer reads, what a fork test overrides, what an u
 
 ## What it reads
 
-It reads packed variables (each field with its own offset and width), mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines. It also lists the selectors that read and write each variable. It will not invent variable names or reach inside a mapping to recover a struct. Vyper works too, at lower accuracy and without selectors.
+It reads packed variables (each field with its own offset and width), mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines. It also lists the selectors that read and write each variable. It will not invent variable names or reach inside a mapping to recover a struct. Vyper works too, at lower accuracy (73.7 on 41 contracts and 58.4 on a held-out set of 352, see [the report](../benchmark/REPORT.md#vyper)) and without selectors.
 
 A contract analysed on its own (on the command line, as code or an address, or through the MCP server) gets a 2000 ms budget, enough for all but a few large contracts to finish. `--serve` and the library get 40 ms, so a bulk run stays fast; the benchmark runs `laymark --serve`, so it is measured at 40 ms. `--budget-ms` (`budget_ms` in MCP) sets either one.
 
