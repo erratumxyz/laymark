@@ -25,7 +25,7 @@ The shipped rows are the ones whose sources are open-licensed; they are a subset
 - On the newest solc releases, 335 contracts built with solc 0.8.32 and 0.8.36 to 0.8.39 (releases absent from laymark's original development data), laymark leads Gigahorse: 11.3 points (interval 6.3 to 18.7); against evmole 25.0 points (interval 20.2 to 32.4).
 - The selectors it lists are a secondary output, about level with evmole: 88.7 against 87.8 on reader and writer overlap, and 92.9 against 92.6 when each variable's readers and writers are pooled into one set (a variant we added after the registration). On packed slots a write is sometimes credited to the neighbouring field.
 - evmole is the one rival faster than laymark: 0.59x laymark's median time in the table, and 9.9 ms in process against laymark's 16.4 ms. laymark is about 13x faster than heimdall-rs and about 168x faster than Gigahorse, timed on its own over a sample of 300 shipped contracts (the first run's 230x was an upper bound from a run beside other work; see [Gigahorse timed again](#gigahorse-timed-again)).
-- Vyper scores 60.0 on 41 contracts (the rivals score 2.5 or less), below the Solidity numbers. Those contracts' sources are not open-licensed, so none ship here and that figure cannot be reproduced from this repository.
+- Vyper scores 73.7 on 41 contracts (the rivals score 2.4 or less) and 58.4 on a held-out set of 352 contracts across releases 0.2.16 to 0.4.3 (0.1.5 scored 33.0 there), both below the Solidity numbers; see [Vyper](#vyper). Those contracts' sources are not open-licensed, so none ship here and these figures cannot be reproduced from this repository.
 - Not measured: solc below 0.8 (10 of the 1,788 labelled contracts, none older than 0.5.16), Huff and Yul code, EIP-2535 diamonds, obfuscated code, and contracts that were never verified on Sourcify, which the benchmark cannot label.
 - Three counts are small: ERC-7201 namespaced has 119 shipped contracts (170 in the full set, against a registered minimum of 200) and laymark scores 73.5 there; Vyper has 41 contracts, none shipped (the registration calls under 100 rough); and the shipped headline is 1,490 against a registered minimum of 1,500. Treat those figures as rough.
 
@@ -77,7 +77,7 @@ Rarity-weighted score (%): each true variable weighs 1/df, df being the number o
 | Via-IR pipeline | 564 | 90.0 | 74.2 | 60.7 | 48.0 | 54.8 | 11.8 |
 | Newest compilers | 369 | 90.0 | 77.9 | 70.5 | 64.6 | 62.3 | 9.7 |
 | Namespaced (ERC-7201) | 170 | 60.5 | 36.9 | 35.5 | 34.4 | 24.2 | 1.9 |
-| Vyper census | 41 | 60.0 | 0.0 | 0.2 | 2.5 | 0.0 | 0.0 |
+| Vyper census | 41 | 73.7 | 0.0 | 0.1 | 2.4 | 0.0 | 0.0 |
 | Headline without near-duplicates | 1,412 | 90.3 | 74.3 | 64.0 | 63.6 | 47.2 | 10.6 |
 
 
@@ -94,7 +94,7 @@ Mean paired difference in points, with its 95% cluster-bootstrap interval (2,000
 | Via-IR pipeline | 15.9 (11.9, 20.0) | 29.4 (25.1, 33.9) | 42.1 (36.8, 47.8) | 35.2 (31.0, 39.4) | 78.3 (73.8, 81.9) |
 | Newest compilers | 12.1 (7.1, 19.2) | 19.5 (12.5, 28.5) | 25.4 (20.4, 32.3) | 27.7 (18.1, 39.6) | 80.3 (74.0, 84.4) |
 | Namespaced (ERC-7201) | 23.6 (17.0, 30.0) | 25.0 (18.4, 31.2) | 26.1 (20.5, 31.7) | 36.3 (29.0, 43.1) | 58.7 (51.6, 65.2) |
-| Vyper census | 60.0 (45.9, 73.7) | 59.9 (45.6, 73.6) | 57.6 (43.5, 71.0) | 60.0 (45.9, 73.7) | 60.0 (45.9, 73.7) |
+| Vyper census | 73.7 (61.9, 84.9) | 73.5 (61.6, 84.8) | 71.2 (59.4, 82.4) | 73.7 (61.9, 84.9) | 73.7 (61.9, 84.9) |
 | Headline without near-duplicates | 16.0 (13.1, 19.2) | 26.3 (23.5, 29.5) | 26.7 (24.0, 29.8) | 43.1 (40.3, 46.2) | 79.6 (77.6, 81.9) |
 
 
@@ -256,7 +256,7 @@ One contract reached evmole's 60 s ceiling: `143:0x9a09ec1205bf6c4b1c853e849cd7e
 
 It is an evmole hang, not a harness problem. The Python adapter kills the evmole process at the ceiling and starts a new one. Calling evmole's Rust crate directly, in a bare program with no adapter, the same call (`contract_info` with storage on) was still running after 24 minutes 54 seconds at 100% CPU, with resident memory swinging between 0.01 and 4.9 GB, when we killed it. The harness does not cap evmole's work; the ceiling only stops waiting for it.
 
-With that contract left out for every tool, the full-set Vyper slice reads laymark 60.9, evmole 2.5 (with it: 60.0 and 2.5), and the other slices move by at most 0.01 points. Other tools reached their ceiling too: heimdall-rs on 2 contracts (both at its 2 GB memory ceiling rather than the time ceiling), storage-layout-extractor on 6 contracts and Gigahorse on 1 contract. With the contracts that reached any ceiling left out for every tool (10 contracts), the full headline reads laymark 91.3, Gigahorse 77.9, heimdall-rs 68.2, evmole 66.7, storage-layout-extractor 51.9, sevm 11.1.
+With that contract left out for every tool, the full-set Vyper slice reads laymark 74.9, evmole 2.5 (with it: 73.7 and 2.4), and the other slices move by at most 0.01 points. Other tools reached their ceiling too: heimdall-rs on 2 contracts (both at its 2 GB memory ceiling rather than the time ceiling), storage-layout-extractor on 6 contracts and Gigahorse on 1 contract. With the contracts that reached any ceiling left out for every tool (10 contracts), the full headline reads laymark 91.3, Gigahorse 77.9, heimdall-rs 68.2, evmole 66.7, storage-layout-extractor 51.9, sevm 11.1.
 
 ## Old and new
 
@@ -275,7 +275,7 @@ With that contract left out for every tool, the full-set Vyper slice reads layma
 | Newest compilers: laymark minus Gigahorse | 3.8 (-1.0, 8.4) | 11.3 (6.3, 18.7) |
 | Full headline: contracts | 318 | 1,724 |
 | Full headline: laymark minus Gigahorse | 13.1 (9.6, 16.6) | 13.5 (9.7, 17.6) |
-| Vyper: contracts; laymark | 38; 58.6 | 41; 60.0 |
+| Vyper: contracts; laymark | 38; 58.6 | 41; 73.7 |
 | Selector overlap: laymark, evmole | 87.2, 86.1 | 88.7, 87.8 |
 | Time relative to laymark: Gigahorse, heimdall-rs, evmole | 376.91x, 81.85x, 0.57x | 168x, 13x, 0.59x |
 
@@ -318,6 +318,25 @@ bash benchmark/run.sh && python3 benchmark/check.py
 You need `rustup` (the first build fetches the toolchain pinned in `rust-toolchain.toml`), Python 3.10 or newer with `venv` (`python3-venv` on Debian and Ubuntu), `curl`, `shasum`, and network access to fetch evmole and heimdall-rs once. `run.sh` runs laymark, evmole and heimdall-rs on every shipped contract and scores them with Gigahorse's shipped predictions. A run takes about 8 minutes on an Apple M4, the build and downloads of a first run included, peaks around 2.4 GB of memory (heimdall-rs, which is stopped at 2 GB on the 2 contracts it cannot finish), and leaves about 310 MB of build output. `check.py` passes when every score and interval end is within 1 point of the tables and every time ratio is at most twice the table's and on the same side of 1x; the benchmark runs `--serve`, whose wall-clock budget is 40 ms (a single CLI or MCP lookup defaults to 2000 ms), so a rerun can move the headline a little (two runs on a quiet machine read 93.3 and 93.3 on the headline here, and one on a loaded machine 93.4).
 
 The Gigahorse row is scored from predictions shipped in `data/`, made with our adapter (`rivals/gigahorse/`) at `-O1`, and its time comes from `data/gigahorse-timing.jsonl`; rerunning them needs Docker and several hours. laymark, evmole and heimdall-rs run live.
+
+## Vyper
+
+Two measurements cover Vyper. The 41 contracts of the full set are scored against a rebuilt answer key, and a held-out set of 352 contracts spans Vyper 0.2.16 to 0.4.3.
+
+On the 41 contracts, every one of the 281 labels now traces to the compiler's own storage layout. The earlier key had two faults: variables of imported modules were missing, and interface-typed addresses were labelled 32 bytes instead of 20. Against the key as first published, 0.1.5 read 60.0 and 0.1.6 reads 60.1. Against the first correction (imported modules added, interface labels only partly fixed) they read 63.8 and 64.0. Against the rebuilt key they read 73.5 and 73.7 (interval 61.9 to 84.9 for 0.1.6; paired difference 0.2, interval 0.0 to 0.5, three contracts better and none worse). The move from 63.8 to 73.5 comes from the key alone: four contracts each hold one interface-typed address labelled 32 bytes in the first correction, and each scores under 0.01 against that label and 1.0 against the right one, which is 9.7 points over 41 contracts. The engine moves little on these 41 because 36 of them are Vyper 0.4.3, and on the 0.4 line 0.1.5 and 0.1.6 score alike (78.2 and 79.1 on the held-out set).
+
+The held-out set has 352 contracts in 315 clusters (3,571 variables), Vyper 0.2.16 to 0.4.3, taken from the public Sourcify export. It shares no contract and no template with the 41 or with the Vyper contracts the engine was developed on. Labels come from recompiling the verified sources and reading the compiler's layout. Rarity weights are counted over the set alone.
+
+| | laymark 0.1.5 | laymark 0.1.6 | difference |
+| --- | ---: | ---: | ---: |
+| Score | 33.0 (28.2, 38.1) | 58.4 (53.0, 63.7) | 25.4 (20.3, 31.0) |
+| Recall | 53.4 | 74.0 | |
+| Precision | 4.1 | 90.5 | |
+| Variables predicted | 46,964 | 2,922 | |
+
+By release line, 0.1.6 against 0.1.5: 0.2.x 34.0 and 11.5 (33 contracts), 0.3.x 54.7 and 20.3 (237), 0.4.x 79.1 and 78.2 (82). The gain is on releases before 0.3.10, which 0.1.5 answers with a flood of invented variables (46,964 predicted across the set for 3,571 true ones); from 0.3.10 on the two builds are within 5 points of each other. The weakest releases with at least three contracts are 0.3.7 (30.4), 0.2.16 (34.0), 0.3.0 (41.7) and 0.3.9 (43.8). Releases before 0.2.16 are not measured, because those compilers cannot print a layout to label against.
+
+On the held-out set 0.1.6 still misses `String` and `Bytes` variables (25 of 132 right, 78 not reported, 29 with the wrong kind), reads `int128` as 32 bytes instead of 16 (none of 11 right), reads 22 `uint256` variables as one byte wide and 10 `address` variables as 32 bytes, and mostly does not report struct-typed variables. The rivals were not run on this set.
 
 ## Notes
 
