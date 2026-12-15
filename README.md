@@ -71,7 +71,7 @@ $ laymark --rpc https://ethereum-rpc.publicnode.com 0xC02aaA39b223FE8D0A0e5C4F27
 
 Or hand it bytecode directly, as hex, `@file`, or `-` for stdin.
 
-It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy. It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
+It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy: 73.7 on 41 contracts and 58.4 on a held-out set of 352 (see [benchmark/REPORT.md](benchmark/REPORT.md#vyper)). It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
 
 - `laymark --serve` reads one bytecode per line and writes one JSON line each, for bulk runs: [Batches](docs/USAGE.md#batches).
 - `laymark mcp` is an MCP server on stdio, so an agent can ask for a layout by address: [Use from an agent](docs/USAGE.md#use-from-an-agent). MCP Registry name: `mcp-name: io.github.erratumxyz/laymark`
@@ -101,8 +101,8 @@ We scored laymark and three rival tools on 1,490 contracts verified on Sourcify 
 | --- | ---: | ---: | ---: |
 | laymark | 93.3 | 91.7, 94.6 | 1.00x |
 | Gigahorse | 79.5 | 74.4, 84.4 | 168x |
-| heimdall-rs | 69.9 | 63.9, 76.1 | 13x |
-| evmole | 68.5 | 63.3, 73.9 | 0.59x |
+| heimdall-rs | 69.9 | 63.9, 76.1 | 12x |
+| evmole | 68.5 | 63.3, 73.9 | 0.64x |
 | laymark minus Gigahorse | 13.8 | 9.7, 18.3 | |
 <!-- benchmark:end -->
 

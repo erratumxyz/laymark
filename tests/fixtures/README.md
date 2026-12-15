@@ -53,3 +53,30 @@ build, but the budget is shared out between functions, so it takes several secon
 the `truncated` flag (more than 3 s in a release build, more than 20 s in a debug build). Neither the
 40 ms nor the 2000 ms default finishes it, so the command line and MCP budget tests in
 `tests/proxy.rs` use it to read which budget was used from the note it prints.
+
+`vyper_0_2_16.hex`, `vyper_0_3_3.hex`, `vyper_0_3_7.hex` and `vyper_0_3_10.hex` are the runtime code of
+`vyper_0_2_16.vy` (0.2.16, which has no `DynArray`) and `vyper_old.vy` (0.3.3, 0.3.7 and 0.3.10, only the
+`# @version` line changed), compiled with `-f bytecode_runtime`. The four releases differ in their
+dispatcher prologue, in where a map key is hashed, and in how the reentrancy lock is taken. The
+compiler's own `-f layout` gives the slots the tests check: lock 0, owner 1, paused 2, total 3,
+bal 4, allow 5, then for 0.3.x arr 6 (eleven slots) and fixed 17, and for 0.2.16 fixed 6.
+
+`vyper_pause_0_3_3.hex` and `vyper_pause_0_4_3.hex` are the runtime code of `vyper_pause.vy` (0.3.3, and
+0.4.3 with the `# @version` line changed): `owner` (address), `paused` and `killed` (bools set under a
+check and cleared by a second function) and `total` at slots 0 to 3, with no lock. They check that a
+flag handled like a reentrancy lock is not read as one.
+
+`vyper_string_0_2_16.hex` and `vyper_string_0_3_3.hex` are the runtime code of `vyper_string.vy` (0.3.3,
+and 0.2.16 with the `# @version` line changed): `owner` (address) at 0, `name: String[64]` at 1,
+`fixed: uint256[3]` (at 5 in 0.2.16, where the string takes four slots, and at 4 in 0.3.3) and `total`
+(at 8 and 7). The functions read and write the string and the array through word loops and a bounds
+check; the tests check that the string's data words are not taken for an array.
+
+`vyper_halted_0_3_3.hex` and `vyper_halted_0_3_7.hex` are the runtime code of `vyper_halted.vy` (0.3.3 and
+0.3.7): `halted: public(bool)` at slot 0, set under a check and cleared by a second function, then
+`owner` and `total`. The flag is handled like a reentrancy lock but has a getter, so the tests check it
+is a bool even though its name is not in the name tables.
+
+`vyper_append_0_3_3.hex` and `vyper_append_0_3_7.hex` are the runtime code of `vyper_append.vy` (0.3.3 and
+0.3.7): `owner`, a private `arr: DynArray[uint256, 10]` at slot 1 that is only appended to, and `total`
+at slot 12. The tests check that the array is one variable and its first element is not.
