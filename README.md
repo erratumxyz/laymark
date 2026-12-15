@@ -79,6 +79,12 @@ It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201
 
 Proxies, empty answers, the output fields and the budgets are there too, and `laymark --help` lists every option.
 
+## Try the MCP server
+
+[![erratumxyz/laymark MCP server](https://glama.ai/mcp/servers/erratumxyz/laymark/badges/score.svg)](https://glama.ai/mcp/servers/erratumxyz/laymark)
+
+The server is listed on [Glama](https://glama.ai/mcp/servers/erratumxyz/laymark), where you can browse its two tools, check its quality score and call it from the MCP Inspector before installing.
+
 ## How accurate is it
 
 <p align="center">
