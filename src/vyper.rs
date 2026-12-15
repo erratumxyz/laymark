@@ -20,9 +20,30 @@ struct Ins {
     ff20: bool,
 }
 
-pub fn looks_vyper(code: &[u8]) -> bool {
+/// The dispatcher of 0.3.8 and later opens with `calldataload(0) >> 224`.
+fn newer_dispatcher(code: &[u8]) -> bool {
     code.starts_with(&[0x5f, 0x35, 0x60, 0xe0, 0x1c])
         || code.starts_with(&[0x60, 0x00, 0x35, 0x60, 0xe0, 0x1c])
+}
+
+/// Vyper runtime code opens with its selector dispatcher, never with Solidity's free-memory
+/// setup. The opening differs by release: `calldataload(0) >> 224` (seen from 0.3.8 on);
+/// `if calldatasize < 4: fallback` (seen in 0.2.16 to 0.3.3: PUSH1 4 CALLDATASIZE LT ISZERO
+/// PUSH2 JUMPI); `if calldatasize > 3` (seen in 0.3.4 to 0.3.9: PUSH1 3 CALLDATASIZE GT PUSH2
+/// JUMPI). The two older forms must jump to a JUMPDEST.
+pub fn looks_vyper(code: &[u8]) -> bool {
+    let jumps_to_dest = |at: usize| {
+        code.get(at..at + 2)
+            .and_then(|t| code.get(((t[0] as usize) << 8) | t[1] as usize))
+            == Some(&0x5b)
+    };
+    newer_dispatcher(code)
+        || (code.starts_with(&[0x60, 0x04, 0x36, 0x10, 0x15, 0x61])
+            && code.get(8) == Some(&0x57)
+            && jumps_to_dest(6))
+        || (code.starts_with(&[0x60, 0x03, 0x36, 0x11, 0x61])
+            && code.get(7) == Some(&0x57)
+            && jumps_to_dest(5))
 }
 
 fn disasm(code: &[u8]) -> Vec<Ins> {
@@ -157,8 +178,18 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
     let mut maps: HashSet<u32> = HashSet::new();
     let mut adds: HashSet<u32> = HashSet::new();
     let mut byt: HashSet<u32> = HashSet::new();
+    // Indexed access `base + i` guarded by a bounds check: `len_of` when the bound is read from
+    // slot base - 1 (a DynArray), `fixed_at` when it is not (a static array at `base`).
+    let mut len_of: HashSet<u32> = HashSet::new();
+    let mut fixed_at: HashSet<u32> = HashSet::new();
+    // Reentrancy lock of releases that use the values 1 and 0: `PUSH s SLOAD PUSH t JUMPI PUSH 1
+    // PUSH s SSTORE`, the check and the take in one place.
+    let mut lock: HashSet<u32> = HashSet::new();
+    let mut zeroed: HashSet<u32> = HashSet::new();
     let mut ev: HashMap<u32, Ev> = HashMap::new();
     let mut getter: HashMap<u32, u8> = HashMap::new();
+    // slots read by any getter-shaped code, whether or not the name is in the tables
+    let mut has_getter: HashSet<u32> = HashSet::new();
     let mut last_push4: Option<(usize, u32)> = None;
     for j in 0..d.len() {
         if crate::deadline::expired() {
@@ -177,6 +208,17 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
                     stores.insert(s)
                 };
                 if op == 0x54 {
+                    if j + 5 < d.len()
+                        && is_push(d[j + 1].op)
+                        && d[j + 2].op == 0x57
+                        && is_push(d[j + 3].op)
+                        && d[j + 3].val == 1
+                        && is_push(d[j + 4].op)
+                        && d[j + 4].val == s as u64
+                        && d[j + 5].op == 0x55
+                    {
+                        lock.insert(s);
+                    }
                     let e = ev.entry(s).or_default();
                     if let Some(n1) = d.get(j + 1) {
                         if n1.op == 0x33 || n1.ff20 {
@@ -199,18 +241,30 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
                         byt.insert(s);
                     }
                     // Getter: PUSH4 sel ... PUSH S SLOAD PUSH1 40 MSTORE _ _ RETURN
+                    // (older releases return from their own scratch address: `PUSH m MSTORE
+                    // PUSH 0x20 PUSH m RETURN`)
                     if let Some((pj, sel)) = last_push4
                         && j - pj <= 14
                         && j + 5 < d.len()
-                        && d[j + 1].op == 0x60
-                        && d[j + 1].val == 0x40
                         && d[j + 2].op == 0x52
                         && d[j + 5].op == 0xf3
-                        && let Some(w) = gw_lookup(sel)
+                        && ((d[j + 1].op == 0x60 && d[j + 1].val == 0x40)
+                            || (is_push(d[j + 1].op)
+                                && d[j + 1].val != u64::MAX
+                                && is_push(d[j + 3].op)
+                                && d[j + 3].val == 0x20
+                                && is_push(d[j + 4].op)
+                                && d[j + 4].val == d[j + 1].val))
                     {
-                        getter.insert(s, w);
+                        has_getter.insert(s);
+                        if let Some(w) = gw_lookup(sel) {
+                            getter.insert(s, w);
+                        }
                     }
                 } else {
+                    if j >= 2 && is_push(d[j - 1].op) && is_push(d[j - 2].op) && d[j - 2].val == 0 {
+                        zeroed.insert(s);
+                    }
                     let e = ev.entry(s).or_default();
                     let kv = origin(&d, j, 1);
                     if kv.is_some_and(|k| d[k].op == 0x33) {
@@ -228,17 +282,56 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
                 for dep in 0..2 {
                     if let Some(v) = small_val(&d, origin(&d, k, dep)) {
                         adds.insert(v);
+                        if v > 0 {
+                            let w = &d[k.saturating_sub(14)..k];
+                            // `... ADD MLOAD DUP2 PUSH c ADD SSTORE` is a String/Bytes copy loop
+                            // storing a data word past its length slot, not an indexed access.
+                            let copy = k >= 4
+                                && d[k - 4].op == 0x01
+                                && d[k - 3].op == 0x51
+                                && d[k - 2].op == 0x81;
+                            if !copy && !w.iter().any(|x| x.op == 0x20) {
+                                // the length slot read (index check) or written (append) just before
+                                if w.windows(2).any(|p| {
+                                    is_push(p[0].op)
+                                        && p[0].val == (v - 1) as u64
+                                        && (p[1].op == 0x54 || p[1].op == 0x55)
+                                }) {
+                                    len_of.insert(v);
+                                } else if let Some(g) = (2..w.len()).find(|&g| {
+                                    // `PUSH bound DUPn LT|GT`: the index against a constant
+                                    (w[g].op == 0x10 || w[g].op == 0x11)
+                                        && (0x80..=0x8f).contains(&w[g - 1].op)
+                                        && is_push(w[g - 2].op)
+                                }) && w[g..].iter().any(|x| x.op == 0x57)
+                                    // straight-line access only: a loop body (JUMPDEST between
+                                    // the guard and the access) walks a String/Bytes copy
+                                    && !w[g..].iter().any(|x| x.op == 0x5b)
+                                {
+                                    fixed_at.insert(v);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+        // A map key: `mstore(m + 32, key) mstore(m, slot) keccak256(m, 64)`, with `m` 0 in
+        // releases that hash in scratch space and a fixed free address (0x80, 0xc0, ...) in the
+        // older ones. The slot is the stack item beneath the key.
         if op == 0x20 && j >= 6 {
             let w = &d[j - 6..j];
-            if w[0].op == 0x60
-                && w[0].val == 0x20
+            if is_push(w[0].op)
+                && w[0].val != u64::MAX
                 && w[1].op == 0x52
-                && (w[2].op == 0x5f || (w[2].op == 0x60 && w[2].val == 0))
+                && is_push(w[2].op)
+                && w[2].val.checked_add(32) == Some(w[0].val)
                 && w[3].op == 0x52
+                && (w[2].val == 0
+                    || (is_push(w[4].op)
+                        && w[4].val == 0x40
+                        && is_push(w[5].op)
+                        && w[5].val == w[2].val))
                 && let Some(s) = small_val(&d, origin(&d, j - 6, 1))
             {
                 maps.insert(s);
@@ -246,6 +339,21 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
         }
     }
     let sym = sym_evidence(&d);
+    // Locks are allocated before any user variable, so they fill slots 0..k without a gap, and a
+    // lock never has a public getter. A flag that is checked, set and cleared in the same bytes
+    // looks the same; it is told apart only by sitting after a user variable or by having a getter
+    // (a private flag that is the first variable, or the first after the locks, is still read as a
+    // lock). The values 1 and 0 are
+    // those of releases up to 0.3.6, which all open with the older dispatchers, so the rule is not
+    // applied to the newer one.
+    let mut locks: HashSet<u32> = HashSet::new();
+    if !newer_dispatcher(code) {
+        let mut s = 0u32;
+        while lock.contains(&s) && zeroed.contains(&s) && !has_getter.contains(&s) {
+            locks.insert(s);
+            s += 1;
+        }
+    }
     let slots: BTreeSet<u32> = loads
         .union(&stores)
         .copied()
@@ -256,6 +364,7 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
         .copied()
         .filter(|s| {
             adds.contains(&(s + 1))
+                && !(fixed_at.contains(&(s + 1)) && !len_of.contains(&(s + 1)))
                 && !maps.contains(s)
                 && !slots.contains(&(s + 1))
                 && !maps.contains(&(s + 1))
@@ -286,7 +395,9 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
         }
         let e = ev.get(&s);
         let y = sym.get(&s).copied().unwrap_or_default();
-        let w = if e.is_some_and(|e| e.addr) {
+        let w = if locks.contains(&s) {
+            32
+        } else if e.is_some_and(|e| e.addr) {
             20
         } else if let Some(w) = getter.get(&s) {
             *w
@@ -300,6 +411,13 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
             continue;
         };
         out.push((s, w, "scalar"));
+    }
+    // Static arrays: one variable at the base slot, whatever its element type.
+    for &c in &fixed_at {
+        if !len_of.contains(&c) && !maps.contains(&c) {
+            out.retain(|(s, ..)| *s != c);
+            out.push((c, 32, "scalar"));
+        }
     }
     {
         let tails = copy_chain_tails(&d);
@@ -596,7 +714,7 @@ fn name_dict_width(sel: u32) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ins, ORIGIN_WINDOW, W1, W20, W32, origin, predict};
+    use super::{Ins, ORIGIN_WINDOW, W1, W20, W32, looks_vyper, origin, predict};
     use std::time::{Duration, Instant};
 
     /// `build.rs` must give exactly the tables the benchmark was run on: the same selector counts
@@ -669,6 +787,33 @@ mod tests {
             elapsed < Duration::from_secs(3),
             "predict ran {elapsed:?}, past the deadline"
         );
+    }
+
+    /// The older dispatchers count as Vyper only when the opening jump lands on a JUMPDEST;
+    /// short or foreign code is not Vyper and cannot panic.
+    #[test]
+    fn looks_vyper_edges() {
+        let mut older = vec![0x60, 0x04, 0x36, 0x10, 0x15, 0x61, 0x00, 0x0a, 0x57, 0x00];
+        older.extend([0x00; 2]);
+        assert!(!looks_vyper(&older), "jump to a non-JUMPDEST");
+        older[10] = 0x5b;
+        assert!(looks_vyper(&older));
+        assert!(!looks_vyper(&older[..9]), "cut short");
+        let mut no_jumpi = older.clone();
+        no_jumpi[8] = 0x00;
+        assert!(!looks_vyper(&no_jumpi), "valid target but no JUMPI");
+        let mut sparse = vec![0x60, 0x03, 0x36, 0x11, 0x61, 0x00, 0x09, 0x57, 0x00, 0x5b];
+        assert!(looks_vyper(&sparse));
+        sparse[9] = 0x00;
+        assert!(!looks_vyper(&sparse));
+        assert!(looks_vyper(&[0x5f, 0x35, 0x60, 0xe0, 0x1c]));
+        assert!(looks_vyper(&[0x60, 0x00, 0x35, 0x60, 0xe0, 0x1c]));
+        assert!(
+            !looks_vyper(&[0x60, 0x80, 0x60, 0x40, 0x52]),
+            "solc opening"
+        );
+        assert!(!looks_vyper(&[0x60, 0x04, 0x36]));
+        assert!(!looks_vyper(&[]));
     }
 
     #[test]

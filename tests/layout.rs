@@ -73,6 +73,172 @@ fn vyper_layout() {
     }
 }
 
+/// What the compiler's own layout says for `vyper_old.vy` / `vyper_0_2_16.vy`: a reentrancy lock in
+/// slot 0, then owner, paused, total, two maps; `fixed` is `uint256[3]`, and `arr` (0.3.x only)
+/// is a `DynArray[uint256, 10]` taking eleven slots.
+fn vyper_old_expected(arr: bool, fixed_slot: u64) -> Vec<(String, u8, u8, Kind)> {
+    let mut want = vec![
+        (slot(0), 0, 32, Kind::Scalar), // nonreentrant lock
+        (slot(1), 0, 20, Kind::Scalar), // owner: address
+        (slot(2), 0, 1, Kind::Scalar),  // paused: bool
+        (slot(3), 0, 32, Kind::Scalar), // total: uint256
+        (slot(4), 0, 32, Kind::Map),    // bal
+        (slot(5), 0, 32, Kind::Map),    // allow (nested)
+    ];
+    if arr {
+        want.push((slot(6), 0, 32, Kind::DynArray));
+    }
+    want.push((slot(fixed_slot), 0, 32, Kind::Scalar)); // fixed: uint256[3]
+    want
+}
+
+/// Releases whose dispatcher opens `PUSH1 4 CALLDATASIZE LT ISZERO` (0.2.16 to 0.3.3) or
+/// `PUSH1 3 CALLDATASIZE GT` (0.3.4 to 0.3.9), hash map keys at a fixed scratch address and lock
+/// with 1/0 (up to 0.3.6) or 3/2: all of them are Vyper and all of them must give the full layout.
+/// The 0.3.10 build is there to show the newer dispatcher gives the same answer.
+#[test]
+fn vyper_older_dispatchers() {
+    for (file, arr, fixed) in [
+        ("vyper_0_2_16", false, 6),
+        ("vyper_0_3_3", true, 17),
+        ("vyper_0_3_7", true, 17),
+        ("vyper_0_3_10", true, 17),
+    ] {
+        let got = keys(
+            &recover(&code(&format!("tests/fixtures/{file}.hex")))
+                .unwrap()
+                .variables,
+        );
+        assert_eq!(got, vyper_old_expected(arr, fixed), "{file}");
+    }
+}
+
+/// `fixed: uint256[3]` shows only through its guarded `base + i` access, and the word loop that
+/// copies `name: String[64]` out of storage must not read as the same thing.
+#[test]
+fn vyper_fixed_array_found_and_string_loop_not() {
+    let got = keys(
+        &recover(&code("tests/fixtures/vyper_t.hex"))
+            .unwrap()
+            .variables,
+    );
+    assert!(
+        got.contains(&(slot(22), 0, 32, Kind::Scalar)),
+        "fixed array missing in {got:?}"
+    );
+    // `name: String[64]` owns slots 17 to 19: it is found at 17, and nothing may be invented in
+    // its data words.
+    assert!(
+        got.iter().any(|v| v.0 == slot(17)),
+        "String[64] missing in {got:?}"
+    );
+    for s in [18, 19] {
+        assert!(
+            !got.iter().any(|v| v.0 == slot(s)),
+            "invented a variable in slot {s}: {got:?}"
+        );
+    }
+}
+
+/// The old releases copy a `String[64]` with their own word loops: the static array after it and
+/// the scalar behind that are found, and none of the string's data words is invented. (The string
+/// itself is read as a different kind; that miss is not asserted.)
+#[test]
+fn vyper_old_string_loops_are_not_arrays() {
+    // (file, fixed array slot, total slot, string data words)
+    for (file, fixed, total, data) in [
+        ("vyper_string_0_2_16", 5, 8, &[2, 3, 4][..]),
+        ("vyper_string_0_3_3", 4, 7, &[2, 3][..]),
+    ] {
+        let got = keys(
+            &recover(&code(&format!("tests/fixtures/{file}.hex")))
+                .unwrap()
+                .variables,
+        );
+        for want in [
+            (slot(0), 0, 20, Kind::Scalar),
+            (slot(fixed), 0, 32, Kind::Scalar),
+            (slot(total), 0, 32, Kind::Scalar),
+        ] {
+            assert!(got.contains(&want), "{file}: {want:?} missing in {got:?}");
+        }
+        for &s in data {
+            assert!(
+                !got.iter().any(|v| v.0 == slot(s)),
+                "{file}: invented a variable in slot {s}: {got:?}"
+            );
+        }
+    }
+}
+
+/// `paused` and `killed` are plain bools that are set under a check and cleared elsewhere, the
+/// same shape as a reentrancy lock of the older releases: they are not locks, and a lock never
+/// sits behind other variables. Their widths are the compiler's (1), whatever the release.
+/// (`total`, a getter-only `uint256`, is not found by any release and is left out.)
+#[test]
+fn vyper_set_and_clear_flags_are_bools_not_locks() {
+    for file in ["vyper_pause_0_3_3", "vyper_pause_0_4_3"] {
+        let got = keys(
+            &recover(&code(&format!("tests/fixtures/{file}.hex")))
+                .unwrap()
+                .variables,
+        );
+        for want in [
+            (slot(0), 0, 20, Kind::Scalar), // owner: address
+            (slot(1), 0, 1, Kind::Scalar),  // paused: bool
+            (slot(2), 0, 1, Kind::Scalar),  // killed: bool
+        ] {
+            assert!(got.contains(&want), "{file}: {want:?} missing in {got:?}");
+        }
+    }
+}
+
+/// A public flag at slot 0 that is set and cleared looks like a reentrancy lock in the bytes, but
+/// a lock never has a getter, and this name (`halted`) is not in the name tables. It is a bool.
+#[test]
+fn vyper_public_flag_with_an_unlisted_name_is_not_a_lock() {
+    for file in ["vyper_halted_0_3_3", "vyper_halted_0_3_7"] {
+        let got = keys(
+            &recover(&code(&format!("tests/fixtures/{file}.hex")))
+                .unwrap()
+                .variables,
+        );
+        assert!(
+            got.contains(&(slot(0), 0, 1, Kind::Scalar)), // halted: bool
+            "{file}: slot 0 should be a bool in {got:?}"
+        );
+        assert!(
+            got.contains(&(slot(2), 0, 32, Kind::Scalar)), // total: uint256
+            "{file}: slot 2 missing in {got:?}"
+        );
+    }
+}
+
+/// A `DynArray` that is only appended to has its length read and written next to the element
+/// access, so slot 1 is the array and slot 2 (its first element) is not a variable of its own.
+#[test]
+fn vyper_append_only_dynarray_is_one_variable() {
+    for file in ["vyper_append_0_3_3", "vyper_append_0_3_7"] {
+        let got = keys(
+            &recover(&code(&format!("tests/fixtures/{file}.hex")))
+                .unwrap()
+                .variables,
+        );
+        assert!(
+            got.contains(&(slot(1), 0, 32, Kind::DynArray)), // arr: DynArray[uint256, 10]
+            "{file}: slot 1 should be the array in {got:?}"
+        );
+        assert!(
+            got.contains(&(slot(12), 0, 32, Kind::Scalar)), // total: uint256
+            "{file}: slot 12 missing in {got:?}"
+        );
+        assert!(
+            !got.iter().any(|(s, ..)| *s == slot(2)),
+            "{file}: the first element was invented as a variable: {got:?}"
+        );
+    }
+}
+
 #[test]
 fn empty_and_junk_input() {
     assert_eq!(recover(&[]), Err(Error::EmptyCode));
