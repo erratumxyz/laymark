@@ -188,11 +188,25 @@ function reveal() {
   }
 }
 
+const ADDRESS = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
+
+/** The text as nodes, with each contract address in the mono font. Everything goes in as text, never as HTML. */
+function withAddresses(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(ADDRESS)) {
+    parts.push(text.slice(last, m.index), el('code', { text: m[0] }));
+    last = m.index + m[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts;
+}
+
 function showError(message) {
   resultEl.hidden = false;
   doneEl.hidden = true;
   errorEl.hidden = false;
-  $('error-text').textContent = sentence(message);
+  $('error-text').replaceChildren(...withAddresses(sentence(message)));
   reveal();
 }
 
