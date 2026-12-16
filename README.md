@@ -90,25 +90,25 @@ The server is listed on [Glama](https://glama.ai/mcp/servers/erratumxyz/laymark)
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-dark.svg">
-    <img src="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-light.svg" alt="Bar chart of storage-layout scores with 95% intervals on 1,490 contracts: laymark 93.3 (91.7 to 94.6); Gigahorse 79.5 (74.4 to 84.4); heimdall-rs 69.9 (63.9 to 76.1); evmole 68.5 (63.3 to 73.9)." width="600">
+    <img src="https://raw.githubusercontent.com/erratumxyz/laymark/main/assets/benchmark-light.svg" alt="Bar chart of storage-layout scores with 95% intervals on 1,490 contracts: laymark 93.3 (91.7 to 94.6); Gigahorse 80.3 (75.4 to 85.0); heimdall-rs 69.9 (63.9 to 76.1); evmole 68.5 (63.3 to 73.9)." width="600">
   </picture>
 </p>
 
-We scored laymark and three rival tools on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains, each labelled with the compiler's own storage layout, keeping a variable only when an external function reads or writes it. A variable counts by how rare it is across the set, every wrong extra variable costs one, and the table is the mean over contracts, so a tool that guesses too much loses points. On the headline laymark leads the best rival, Gigahorse, by 13.8 points (95% CI 9.7, 18.3; near-duplicate contracts are resampled together). Plainly, laymark has precision 94.8, recall 96.5 and F1 95.6, and Gigahorse 95.4, 85.7 and 90.3: Gigahorse's precision is slightly higher, and laymark's lead comes from recall.
+We scored laymark and three rival tools on 1,490 contracts verified on Sourcify between 1 November and 10 December 2026, deployed across 25 chains, each labelled with the compiler's own storage layout, keeping a variable only when an external function reads or writes it. A variable counts by how rare it is across the set, every wrong extra variable costs one, and the table is the mean over contracts, so a tool that guesses too much loses points. On the headline laymark leads the best rival, Gigahorse, by 13.0 points (95% CI 9.1, 17.5; near-duplicate contracts are resampled together). Plainly, laymark has precision 94.8, recall 96.5 and F1 95.6, and Gigahorse 95.7, 87.6 and 91.5: Gigahorse's precision is slightly higher, and laymark's lead comes from recall.
 
 <!-- benchmark:start -->
 | Tool | Score | 95% CI | Time |
 | --- | ---: | ---: | ---: |
 | laymark | 93.3 | 91.7, 94.6 | 1.00x |
-| Gigahorse | 79.5 | 74.4, 84.4 | 168x |
+| Gigahorse | 80.3 | 75.4, 85.0 | 168x |
 | heimdall-rs | 69.9 | 63.9, 76.1 | 12x |
 | evmole | 68.5 | 63.3, 73.9 | 0.64x |
-| laymark minus Gigahorse | 13.8 | 9.7, 18.3 | |
+| laymark minus Gigahorse | 13.0 | 9.1, 17.5 | |
 <!-- benchmark:end -->
 
-The table runs laymark at the 40 ms budget of `--serve`, which cut 763 of the 1,490 contracts short (51%); with no cut-off (`--steps 100000000`) it scores 93.1. On the full headline (1,724 contracts) laymark scores 91.3, 13.5 ahead of Gigahorse; on the shipped headline without its 278 near-duplicates of development contracts, 92.5, 16.4 ahead.
+The table runs laymark at the 40 ms budget of `--serve`, which cut 763 of the 1,490 contracts short (51%); with no cut-off (`--steps 100000000`) it scores 93.1. On the full headline (1,724 contracts) laymark scores 91.3, 12.7 ahead of Gigahorse; on the shipped headline without its 278 near-duplicates of development contracts, 92.5, 15.5 ahead.
 
-Time is the median per contract, relative to laymark. Gigahorse's comes from a run on its own over a sample of 300 of these contracts (3.1 s against laymark's 18.5 ms on them); the others are timed in the run. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark does not lead (evmole is faster, Vyper scores lower) and how to rerun the table.
+Time is the median per contract, relative to laymark. Gigahorse's comes from a run on its own over a sample of 300 of these contracts (3.1 s against laymark's 18.5 ms on them); the others are timed in the run. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark does not lead (evmole is faster, Vyper scores lower) and how to rerun the table. Gigahorse's row includes a correction to how our adapter reads static arrays, found by its maintainers on 16 December 2026; the note is at the top of the report.
 
 ## Licence
 

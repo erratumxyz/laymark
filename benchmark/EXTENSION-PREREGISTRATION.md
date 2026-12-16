@@ -47,3 +47,9 @@ The engine scored here carries one change after registration: a selector-only fi
 `fill_selectors` that gives packed fields the readers and writers of their slot's word
 read. It leaves every layout tuple (slot, offset, width, kind) unchanged, so the layout
 scores above are those of the registered binary.
+
+## Correction note (2026-12-16)
+
+The text above is kept as written. A fix to how our adapter reads Gigahorse's static arrays moves
+the 136-row lead from +3.8 (-1.0, 8.4) to +3.3 (-1.5, 7.9). The 146-row figure, +5.4 (+0.3, +10.4),
+was not recomputed. See the top of [REPORT.md](REPORT.md).
