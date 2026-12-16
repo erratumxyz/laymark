@@ -172,11 +172,22 @@ function idle() {
   statusEl.textContent = '';
 }
 
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** On a phone or a short window the form fills the screen, so an answer below it looks like nothing happened. */
+function reveal() {
+  const top = resultEl.getBoundingClientRect().top;
+  if (top > window.innerHeight * 0.6 || top < 0) {
+    resultEl.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'start' });
+  }
+}
+
 function showError(message) {
   resultEl.hidden = false;
   doneEl.hidden = true;
   errorEl.hidden = false;
   errorEl.textContent = message;
+  reveal();
 }
 
 function clearResult() {
@@ -206,7 +217,13 @@ async function runAddress() {
   const chain = chainById(chainSel.value);
   const address = addressIn.value.trim().toLowerCase();
   if (!isAddress(address)) {
-    showError('Enter a contract address: 0x followed by 40 hex digits.');
+    // Past 64 characters it cannot be a mistyped address (one digit too many is still short).
+    const looksLikeCode = address.length > 64 && /^(0x)?[0-9a-f\s]+$/.test(address);
+    showError(
+      looksLikeCode
+        ? 'That looks like bytecode, not an address. Use the Bytecode tab to analyse it.'
+        : 'Enter a contract address: 0x followed by 40 hex digits.',
+    );
     return;
   }
   const follow = followBox.checked;
@@ -347,6 +364,7 @@ function show(out, job, extraNote) {
   resultEl.hidden = false;
   errorEl.hidden = true;
   doneEl.hidden = false;
+  reveal();
 }
 
 async function copy(text, what) {

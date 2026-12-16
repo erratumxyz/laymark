@@ -110,7 +110,7 @@ button { font: 500 1rem/1 var(--body); cursor: pointer; }
 .privacy { color: var(--muted); font-size: 0.9375rem; max-width: 46rem; margin: 1.25rem 0 0; }
 .saved { margin-top: 1rem; }
 
-.result { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
+.result { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1.5rem; scroll-margin-top: 1rem; }
 .result[hidden], .result [hidden] { display: none; }
 .error { border-left: 3px solid var(--red); padding: 0.25rem 0 0.25rem 0.9rem; max-width: 46rem; overflow-wrap: anywhere; }
 .summary { margin: 0 0 0.5rem; font-size: 1.0625rem; overflow-wrap: anywhere; }
