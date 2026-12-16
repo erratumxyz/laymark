@@ -3,7 +3,8 @@
 usage: collect.py all.jsonl work_dir log out.jsonl [laymark_preds.jsonl]
 With a laymark prediction file from the same machine, each row also carries ref_wall_ms, laymark's time on that contract.
 A variable's width comes from its packed byte range, else from its inferred type (address 20,
-bool 1, uintN/intN N/8, bytesN N), else a full word. Time per contract is the sum of the stage
+bool 1, uintN/intN N/8, bytesN N), else a full word. A static array whose element type is a value type,
+a mapping, a dynamic array, string or bytes becomes one variable per element. Time per contract is the sum of the stage
 times Gigahorse logs; a contract with no output (timeout or error) gets an empty answer."""
 import json, re, sys
 from pathlib import Path
@@ -49,6 +50,23 @@ with open(out, "w") as fh:
                 elif kind == "array": v = (s, 0, 32, "bytes" if t in ("string", "bytes") else "dyn_array")
                 elif kind == "packed": v = (s, low, high - low + 1, "scalar")
                 elif kind == "var": v = (s, 0, width(t) if t else 32, "scalar")
+                elif kind == "static_array" and re.fullmatch(r"(.+)\[(\d+)\]", t):
+                    # A fixed-size array is one variable per element, packed as solc packs them: 32 // width
+                    # elements to a word for widths up to 16 bytes, one to a word above that.
+                    et, count = re.fullmatch(r"(.+)\[(\d+)\]", t).groups()
+                    ek = ("bytes" if et in ("string", "bytes") else "dyn_array" if et.endswith("[]")
+                          else "map" if et.startswith("mapping") else "scalar")
+                    if ek == "scalar" and not re.fullmatch(r"address|bool|u?int\d+|bytes\d+", et):
+                        continue  # struct and nested-array elements: Gigahorse names the type but not its size or members
+                    w = width(et) if ek == "scalar" else 32
+                    if not 1 <= w <= 32: continue  # not a solc type
+                    per = 32 // w if w <= 16 else 1
+                    for e in range(int(count)):
+                        v = ("0x%064x" % (slot + e // per), (e % per) * w, w, ek)
+                        if v in seen: continue
+                        seen.add(v)
+                        vars_.append({"slot": v[0], "offset": v[1], "width": v[2], "kind": v[3]})
+                    continue
                 else: v = (s, 0, 32, "scalar")
                 if v in seen: continue
                 seen.add(v)
