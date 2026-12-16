@@ -19,8 +19,8 @@ export function startEngine() {
     if (failure !== undefined) p.reject(new Error(failure));
     else p.resolve(result);
   };
-  worker.onerror = () => fail('laymark could not start in this browser (the analysis worker failed to load)');
-  worker.onmessageerror = () => fail('laymark could not read the worker\'s answer');
+  worker.onerror = () => fail('This browser could not start laymark: the analysis worker failed to load.');
+  worker.onmessageerror = () => fail('This browser could not read the answer from the analysis worker.');
 
   const send = (op, code) =>
     new Promise((resolve, reject) => {

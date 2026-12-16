@@ -74,39 +74,42 @@ function looksLike(p, target, onChain) {
   const kind = kindText(p.kind);
   if (target) {
     const tail = onChain
-      ? 'turn on "Follow proxies" or look up that address'
-      : 'look that address up instead';
-    return `looks like ${kind}; implementation ${addressHex(target)}; ${tail}`;
+      ? 'Turn on "Follow proxies" or look up that address.'
+      : 'Look that address up instead.';
+    return `This looks like ${kind}. Its implementation is ${addressHex(target)}. ${tail}`;
   }
   if (p.kind === 'diamond') {
-    return `looks like ${kind}: it picks a target per function selector, so there is no single implementation to follow`;
+    return `This looks like ${kind}. It picks a target per function selector, so there is no single implementation to follow.`;
   }
   const src = p.source;
-  const lookUp = 'look the contract up by address to read it';
   if (src?.slot) {
     const slot = shortSlot(src.slot.slot);
     if (onChain) {
       return p.kind === 'beacon'
-        ? `looks like ${kind}, but its beacon (slot ${slot}) is empty or names no implementation`
-        : `looks like ${kind}, but its implementation slot ${slot} is empty or not an address`;
+        ? `This looks like ${kind}, but its beacon (slot ${slot}) is empty or names no implementation.`
+        : `This looks like ${kind}, but its implementation slot ${slot} is empty or not an address.`;
     }
     return p.kind === 'beacon'
-      ? `looks like ${kind}; its beacon address is in storage slot ${slot}, which names the implementation, so ${lookUp}`
-      : `looks like ${kind}; its implementation address is in storage slot ${slot}, so ${lookUp}`;
+      ? `This looks like ${kind}. Its beacon address is in storage slot ${slot}. Look the contract up by address to read its implementation.`
+      : `This looks like ${kind}. Its implementation address is in storage slot ${slot}. Look the contract up by address to read it.`;
   }
   if (src?.fixed && p.kind === 'beacon') {
     return onChain
-      ? `looks like ${kind}, but its beacon ${src.fixed} names no implementation`
-      : `looks like ${kind}; its beacon ${src.fixed} names the implementation, so ${lookUp}`;
+      ? `This looks like ${kind}, but its beacon ${src.fixed} names no implementation.`
+      : `This looks like ${kind}. Its beacon ${src.fixed} names the implementation. Look the contract up by address to read it.`;
   }
-  return `looks like ${kind}; laymark could not trace where it forwards to`;
+  return `This looks like ${kind}, and laymark could not trace where it forwards to.`;
 }
 
-async function readCode(rpc, address) {
+/** The code at `address`. `viaProxy` words the error for an implementation a proxy points to. */
+async function readCode(rpc, address, viaProxy = false) {
   const code = await rpc.code(address);
   if (code.length === 0) {
+    const why = 'It is a wallet (an externally owned account), or a contract that was never deployed or has self-destructed.';
     throw new Error(
-      `no code at ${address}: it is a wallet (an externally owned account), or a contract that was never deployed or has self-destructed`,
+      viaProxy
+        ? `The proxy points to ${address}, which has no code. ${why}`
+        : `There is no code at ${address}. ${why}`,
     );
   }
   return code;
@@ -140,7 +143,7 @@ export async function analyse({ code, address, rpc, follow, engine }) {
           target = await resolve(rpc, here, p);
         } catch (e) {
           if (!follow) {
-            notes.push(`looks like ${kindText(p.kind)}; reading its implementation failed: ${e.message}`);
+            notes.push(`This looks like ${kindText(p.kind)}, but reading its implementation failed. ${e.message}`);
             stoppedAtProxy = true;
             break;
           }
@@ -164,31 +167,24 @@ export async function analyse({ code, address, rpc, follow, engine }) {
         break;
       }
       if (!here || !target) {
-        notes.push(`not followed: ${looksLike(p, target, true)}`);
+        notes.push(looksLike(p, target, true));
         stoppedAtProxy = true;
         break;
       }
       if (hop === MAX_HOPS) {
         notes.push(
-          `stopped after following ${MAX_HOPS} proxies in a row; the last implementation is ${addressHex(target)}`,
+          `Stopped after following ${MAX_HOPS} proxies in a row. The last implementation is ${addressHex(target)}.`,
         );
         stoppedAtProxy = true;
         break;
       }
       const to = addressHex(target);
-      try {
-        code = await readCode(rpc, to);
-      } catch (e) {
-        throw new Error(`the proxy's implementation: ${e.message}`);
-      }
+      code = await readCode(rpc, to, true);
       hops.push({ kind: p.kind, from: here, to });
       here = to;
     }
     const layout = await engine.recover(code);
     if (layout.error) return { ok: false, error: layout.error };
-    if (layout.variables.length === 0 && !stoppedAtProxy && !layout.truncated) {
-      notes.push('no storage variables found');
-    }
     return { ok: true, code, at: here, notes, hops, layout, stoppedAtProxy };
   } catch (e) {
     return { ok: false, error: e.message };

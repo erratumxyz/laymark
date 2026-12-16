@@ -57,10 +57,10 @@ export function rpcFor(chain, fetchFn = (...a) => fetch(...a)) {
         return result;
       } catch (e) {
         if (e instanceof Revert) throw e;
-        failures.push(`${hostOf(url)}: ${e.message}`);
+        failures.push(`${hostOf(url)}: ${e.message.replace(/\.+$/, '')}`);
       }
     }
-    throw new Error(`no ${chain.name} endpoint answered (${failures.join('; ')})`);
+    throw new Error(`No ${chain.name} endpoint answered. Tried ${failures.join('; ')}.`);
   }
 
   const bytes = (hex) => {

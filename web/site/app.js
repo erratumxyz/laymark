@@ -44,8 +44,9 @@ function el(tag, props = {}, ...kids) {
 }
 
 const plural = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+// A note becomes a sentence. The name "laymark" stays lowercase, as everywhere else.
 const sentence = (s) => {
-  const t = s.charAt(0).toUpperCase() + s.slice(1);
+  const t = s.startsWith('laymark') ? s : s.charAt(0).toUpperCase() + s.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };
 
@@ -137,19 +138,24 @@ function setMode(m) {
 }
 form.elements.mode.forEach((r) => r.addEventListener('change', () => setMode(mode())));
 
+// "Try USDC (a proxy), WETH (a plain contract) or WBNB (on BNB Smart Chain)." Each name is a
+// link to the same fragment a shared link uses, so it works open in a new tab too.
 const exampleBox = $('examples');
-for (const ex of EXAMPLES) {
-  const chain = chainById(ex.chain);
-  const b = el('button', { type: 'button' }, ex.label, el('small', { text: ` · ${chain.name}` }));
-  b.addEventListener('click', () => {
+EXAMPLES.forEach((ex, i) => {
+  const link = el('a', { href: `#${ex.chain}/${ex.address.toLowerCase()}`, text: ex.label });
+  link.addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) return;
+    e.preventDefault();
     setMode('address');
     chainSel.value = ex.chain;
     addressIn.value = ex.address.toLowerCase();
     followBox.checked = true;
     start();
   });
-  exampleBox.append(b);
-}
+  const last = i === EXAMPLES.length - 1;
+  const sep = last ? '.' : i === EXAMPLES.length - 2 ? ' or ' : ', ';
+  exampleBox.append(link, ` (${ex.note})${sep}`);
+});
 
 $('use-example-code').addEventListener('click', () => {
   codeIn.value = `0x${EXAMPLE_CODE}`;
@@ -186,7 +192,7 @@ function showError(message) {
   resultEl.hidden = false;
   doneEl.hidden = true;
   errorEl.hidden = false;
-  errorEl.textContent = message;
+  $('error-text').textContent = sentence(message);
   reveal();
 }
 
@@ -269,7 +275,7 @@ async function runCode() {
 function selectorCell(list, label) {
   const td = el('td', { 'data-label': label });
   if (list.length === 0) {
-    td.append(el('span', { class: 'none', text: 'none' }));
+    td.append(el('span', { class: 'none', text: 'none found' }));
     return td;
   }
   const wrap = el('div', { class: 'sels' });
@@ -335,7 +341,7 @@ function show(out, job, extraNote) {
     `${plural(vars.length, 'storage variable', 'storage variables')} in ${plural(out.code.length, 'byte', 'bytes')} of code`,
   );
   if (job.kind === 'address') summary.append(' at ', el('code', { text: out.at }), ` on ${job.chain.name}`);
-  summary.append(`, recovered in ${ms} ms.`);
+  summary.append(`, recovered in ${ms}\u00a0ms.`);
 
   const notes = $('notes');
   notes.replaceChildren();
@@ -346,7 +352,7 @@ function show(out, job, extraNote) {
   }
   for (const n of out.notes) add(sentence(n));
   if (out.layout.truncated) {
-    add('laymark ran out of its work budget on this code, so the list may be incomplete.', true);
+    add('The analysis ran out of budget on this code, so the list may be incomplete.', true);
   }
   if (extraNote) add(extraNote, true);
 
@@ -354,7 +360,7 @@ function show(out, job, extraNote) {
   rows.replaceChildren(...vars.map(row));
   $('layout').parentElement.hidden = vars.length === 0;
   $('empty').hidden = vars.length !== 0;
-  $('empty').textContent = 'No variables to list.';
+  $('empty').textContent = 'No storage variables found.';
 
   lastJson = JSON.stringify(vars, null, 2);
   lastLink = job.kind === 'code' && !job.hash ? '' : `${pageUrl()}#${fragmentFor(job)}`;
@@ -390,13 +396,13 @@ function route() {
   expectedHash = null;
   if (!frag) return;
   if (frag.kind === 'bad') {
-    showError('This link is not one this page made. Links look like #ethereum/0x… or #code=sha256:…');
+    showError('This link is not one this page made.');
     return;
   }
   if (frag.kind === 'address') {
     const chain = chainById(frag.chain);
     if (!chain || !isAddress(frag.address)) {
-      showError('This link names a chain or an address this page does not know.');
+      showError('This link names a chain or an address this page does not recognise.');
       return;
     }
     setMode('address');

@@ -61,7 +61,7 @@ export class Engine {
     } catch (e) {
       if (!(e instanceof WebAssembly.RuntimeError)) throw e;
       this.#fresh();
-      return { error: 'laymark stopped on this code (an internal error). Please report it.' };
+      return { error: 'The analysis stopped on this code because of an internal error. Please report it at github.com/erratumxyz/laymark/issues.' };
     }
   }
 
