@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>laymark: storage layout from deployed EVM bytecode</title>
+<meta name="description" content="Paste a contract address or runtime bytecode and see every storage variable: slot, offset, width, kind, and the functions that read and write it. It runs in your browser.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; worker-src 'self'; connect-src 'self' https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://mainnet.base.org https://arbitrum-one-rpc.publicnode.com https://arbitrum.gateway.tenderly.co https://arb1.arbitrum.io https://optimism-rpc.publicnode.com https://optimism.gateway.tenderly.co https://mainnet.optimism.io https://bsc-rpc.publicnode.com https://bnb.gateway.tenderly.co https://bsc-dataseed2.bnbchain.org; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="laymark: storage layout from deployed EVM bytecode">
+<meta property="og:description" content="Paste a contract address or runtime bytecode and see every storage variable. It runs in your browser.">
+<meta property="og:url" content="https://erratumxyz.github.io/laymark/">
+<meta property="og:image" content="https://erratumxyz.github.io/laymark/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon-light.svg" type="image/svg+xml" media="(prefers-color-scheme: light)">
+<link rel="icon" href="favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="favicon-180.png">
+<link rel="preload" href="fonts/InterTight.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./" aria-label="laymark, home">
+    <svg class="mark" viewBox="210 15 580 930" aria-hidden="true" focusable="false"><path fill="currentColor" d="M702.1 345.92C702.1 512.61 628.13 662.03 511.23 763.14V546.6C530.6 541.62 544.91 524.03 544.91 503.11C544.91 478.3 524.8 458.19 500 458.19C475.2 458.19 455.09 478.3 455.09 503.11C455.09 524.03 469.4 541.62 488.77 546.6V763.14C371.87 662.03 297.9 512.61 297.9 345.92V279.45C297.9 245.78 288.44 212.8 270.6 184.25C242.84 139.82 253.64 81.53 295.48 50C311.05 133.29 346.29 211.64 398.25 278.55H601.75C653.71 211.64 688.95 133.29 704.52 50C746.36 81.53 757.16 139.82 729.4 184.25C711.56 212.8 702.1 245.78 702.1 279.45Z"/><path fill="#C8281E" d="M535.93 874.07C535.93 893.91 519.84 910 500 910C480.16 910 464.07 893.91 464.07 874.07C464.07 867.94 465.61 862.16 468.32 857.11L500 795.03L531.68 857.11C534.39 862.16 535.93 867.94 535.93 874.07Z"/></svg>
+    <span>laymark</span>
+  </a>
+  <a class="gh" href="https://github.com/erratumxyz/laymark">GitHub</a>
+</header>
+
+<main>
+  <h1>Storage layout from deployed bytecode</h1>
+  <p class="lede">Look up a contract by address, or paste its runtime bytecode. laymark lists each variable's slot, offset, width and kind, and the functions that read and write it.</p>
+
+  <form id="form" autocomplete="off" novalidate>
+    <fieldset class="modes">
+      <legend class="sr">Input</legend>
+      <label><input type="radio" name="mode" value="address" checked><span>Address</span></label>
+      <label><input type="radio" name="mode" value="code"><span>Bytecode</span></label>
+    </fieldset>
+
+    <div id="pane-address" class="pane">
+      <div class="row">
+        <label class="field chain">
+          <span>Chain</span>
+          <select id="chain" name="chain"></select>
+        </label>
+        <label class="field grow">
+          <span>Contract address</span>
+          <input id="address" name="address" type="text" inputmode="text" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="0x…" aria-describedby="address-hint">
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" id="follow" checked><span>Follow proxies to their implementation</span></label>
+    </div>
+
+    <div id="pane-code" class="pane" hidden>
+      <label class="field">
+        <span>Runtime bytecode (hex)</span>
+        <textarea id="code" name="code" rows="6" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="0x6080604052…" aria-describedby="code-hint"></textarea>
+      </label>
+      <p class="hint" id="code-hint">This is the code a contract runs, not its creation code. <button type="button" class="link" id="use-example-code">Use an example</button></p>
+    </div>
+
+    <div class="actions">
+      <button type="submit" class="primary" id="go">Recover layout</button>
+      <span id="status" class="status" role="status"></span>
+    </div>
+  </form>
+
+  <div class="examples" id="examples" aria-label="Examples">
+    <span>Try</span>
+  </div>
+
+  <p class="privacy" id="address-hint">laymark runs in your browser. Nothing is sent to any server of ours. A lookup by address asks a public RPC node for the contract's code; pasted bytecode never leaves your browser.</p>
+
+  <section id="result" class="result" aria-live="polite" hidden>
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="done" hidden>
+      <p id="summary" class="summary"></p>
+      <ul id="notes" class="notes"></ul>
+      <div class="table-wrap">
+        <table id="layout">
+          <thead>
+            <tr><th scope="col">slot</th><th scope="col">offset</th><th scope="col">width</th><th scope="col">kind</th><th scope="col">readers</th><th scope="col">writers</th></tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty" hidden></p>
+      <p class="units">Offset and width are in bytes. Readers and writers are the 4-byte selectors of the external functions that load or store the variable.</p>
+      <div class="actions">
+        <button type="button" id="copy-link">Copy link</button>
+        <button type="button" id="copy-json">Copy JSON</button>
+        <span id="copy-status" class="status" role="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <p class="hint saved" id="saved" hidden>This browser keeps recent pasted bytecode so its link reopens here. <button type="button" class="link" id="forget">Forget it</button></p>
+</main>
+
+<footer>
+  <p>laymark __VERSION__ · <a href="https://github.com/erratumxyz/laymark">source</a> · Apache-2.0 OR MIT · <a href="https://github.com/erratumxyz/laymark/blob/main/benchmark/REPORT.md">accuracy and known misses</a> · fonts under the <a href="fonts/OFL.txt">SIL Open Font License</a> · by Erratum</p>
+</footer>
+</body>
+</html>

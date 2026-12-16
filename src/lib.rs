@@ -232,6 +232,11 @@ pub fn recover_json(code: &[u8], opts: &Options) -> Result<String, Error> {
 
 pub use forward::{Proxy, ProxyKind, Source, detect_proxy};
 
+/// Vyper's getter-width tables supplied by the caller instead of compiled in, for a build where
+/// size matters (the browser playground). Off by default; see the `external-names` feature.
+#[cfg(feature = "external-names")]
+pub use vyper::{needs_name_tables, set_name_tables};
+
 /// The most bytes a single line of the `--serve` and MCP stdio protocols may hold: a 128 KiB code
 /// as hex is 256 KiB, plus room for a JSON envelope. Longer lines are truncated to this.
 pub const MAX_LINE: usize = 2 * MAX_CODE_LEN + 1024;
