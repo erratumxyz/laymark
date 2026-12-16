@@ -204,7 +204,7 @@ footer { padding-block: 0 2rem; }
   td, tbody tr:last-child td { width: auto; padding: 0; border: 0; text-align: left !important; }
   td[data-label="slot"] { min-width: 4.5rem; }
   td[data-label="offset"], td[data-label="width"] { min-width: 5rem; }
-  .summary code { font-size: 0.78em; }
+  .summary code, .error code { font-size: 0.78em; }
   td[data-label="offset"]::before, td[data-label="width"]::before { content: attr(data-label) " "; color: var(--muted); font-size: 0.8125rem; }
   td[data-label="readers"], td[data-label="writers"] { flex: 1 0 100%; display: grid; grid-template-columns: 4.25rem 1fr; gap: 0.5rem; }
   td[data-label="readers"]::before, td[data-label="writers"]::before { content: attr(data-label); color: var(--muted); font-size: 0.8125rem; padding-top: 0.15rem; }
