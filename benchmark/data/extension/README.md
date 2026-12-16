@@ -5,6 +5,11 @@ structural score, paired bootstrap, 2,000 draws, seed 7). They sit beside the be
 never inside it: the headline table and every gated slice stay exactly as in the
 [README](../../../README.md) table and [../../REPORT.md](../../REPORT.md).
 
+**Correction, 16 December 2026.** The Gigahorse figures below were taken before a fix to how our
+adapter reads static arrays. With the fix, the 136-row lead of 3.8 points (-1.0 to 8.4) is 3.3
+(-1.5 to 7.9): still level. The note at the top of [../../REPORT.md](../../REPORT.md) has the
+details. The evmole comparisons are not affected.
+
 ## Why
 
 On the benchmark, the newer-compiler slice (solc 0.8.32, 0.8.36 to 0.8.39) is 136
@@ -35,8 +40,8 @@ Scored against evmole 0.10.1 (`pooled-334-results.json`):
 
 Every lower bound is above zero. Gigahorse's benchmark build (commit 96a8bb7) does not
 rebuild under the Souffle available here, so the extension carries no Gigahorse column and
-its pre-registered Gigahorse comparison could not be run; the 136-row Gigahorse figure in
-the benchmark is unchanged and is the one cited.
+its pre-registered Gigahorse comparison could not be run; the benchmark's 136-row Gigahorse
+figure is the one cited.
 
 ## Post-cutoff: solc 0.9.0
 
