@@ -71,6 +71,8 @@ $ laymark --rpc https://ethereum-rpc.publicnode.com 0xC02aaA39b223FE8D0A0e5C4F27
 
 Or hand it bytecode directly, as hex, `@file`, or `-` for stdin.
 
+Or try it in the browser, with nothing to install: [erratumxyz.github.io/laymark](https://erratumxyz.github.io/laymark/).
+
 It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy: 73.7 on 41 contracts and 58.4 on a held-out set of 352 (see [benchmark/REPORT.md](benchmark/REPORT.md#vyper)). It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
 
 - `laymark --serve` reads one bytecode per line and writes one JSON line each, for bulk runs: [Batches](docs/USAGE.md#batches).

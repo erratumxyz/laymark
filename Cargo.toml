@@ -28,6 +28,9 @@ default = ["cli"]
 # The command line: the binary, its RPC client (ureq) and the MCP server. A library user turns it
 # off with `default-features = false`, which drops ureq and its TLS stack.
 cli = ["dep:ureq"]
+# Leaves Vyper's getter-width tables (about 1 MB of selector hashes) out of the build; the caller
+# supplies them with `set_name_tables`. For the browser playground, which fetches them on demand.
+external-names = []
 
 [dependencies]
 alloy-dyn-abi = { version = "1", default-features = false }

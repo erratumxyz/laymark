@@ -1,4 +1,6 @@
 /target
+/web/target
+/web/dist
 /benchmark/results.md
 /benchmark/plain.md
 __pycache__/
