@@ -1,0 +1,9 @@
+# Fixed storage slots left out of scoring, from the labels and from every tool's predictions.
+# Each is a word that contracts read and write with SLOAD/SSTORE through a fixed slot (assembly,
+# StorageSlot, ERC1967Utils), not a declared variable, so the compiler layout lists it only when
+# the source happens to declare it as an ERC-7201 struct. One slot per line, then a comment.
+9b779b17422d0df92223018b32b4d1fa46e071723d6817e2486d003becc55f00  # OpenZeppelin ReentrancyGuard: keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.ReentrancyGuard")) - 1)) & ~bytes32(uint256(0xff)).
+360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc  # EIP-1967 implementation: bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1).
+b53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103  # EIP-1967 admin: bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1).
+a3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50  # EIP-1967 beacon: bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1).
+4910fdfa16fed3260ed0e7147f7cc6da11a60208b5b9406d12a635614ffd9143  # EIP-1967 rollback (OpenZeppelin 4.x upgrade check): bytes32(uint256(keccak256("eip1967.proxy.rollback")) - 1).

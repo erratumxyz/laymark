@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Secondary metrics on the shipped rows: precision, recall, F1, selector overlap and speed.
 
-usage: metrics.py data.jsonl name=preds.jsonl ... [--slice headline]
+usage: metrics.py data.jsonl name=preds.jsonl ... [--slice headline] [--exclude-slots slots.txt]
 
 Run after run.sh, for example:
 
@@ -18,6 +18,9 @@ merges a variable's readers and writers into one set before the Jaccard index; i
 part of the registration. A tool that reports no selectors shows n/a. Speed is the median, p99
 (nearest rank) and max of wall_ms over the rows of the chosen slice, and "no answer" counts the rows
 of that slice with an error.
+
+--exclude-slots slots.txt reads the same list as score.py: the listed slots are left out of the labels
+and of every tool's predictions.
 """
 
 import math
@@ -27,6 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import score  # noqa: E402
 from score import SLICES, norm  # noqa: E402
 
 
@@ -81,6 +85,13 @@ def main():
     if "--slice" in args:
         k = args.index("--slice")
         name = args[k + 1]
+        args = args[:k] + args[k + 2 :]
+    if "--exclude-slots" in args:
+        k = args.index("--exclude-slots")
+        for line in open(args[k + 1]):
+            h = line.split("#", 1)[0].strip().lower().removeprefix("0x")
+            if h:
+                score.EXCLUDED_SLOTS.add("0x" + h.rjust(64, "0"))
         args = args[:k] + args[k + 2 :]
     rows = [json.loads(line) for line in open(args[0])]
     keep = SLICES[name]

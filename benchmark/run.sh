@@ -56,5 +56,5 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)
 python3 score.py "$data" laymark=out/laymark.jsonl Gigahorse=data/gigahorse.jsonl \
   heimdall-rs=out/heimdall.jsonl evmole=out/evmole.jsonl --ref laymark \
   --versions laymark=$version Gigahorse=96a8bb7 heimdall-rs=0.9.3 evmole=0.10.1 \
-  --timing Gigahorse=data/gigahorse-timing.jsonl \
+  --timing Gigahorse=data/gigahorse-timing.jsonl --exclude-slots excluded_slots.txt \
   --json out/results.json --table results.md --plain-table plain.md
