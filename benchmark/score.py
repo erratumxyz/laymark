@@ -3,7 +3,7 @@
 
 usage: score.py data.jsonl name=preds.jsonl ... [--ref laymark] [--json out.json] [--table out.md]
        [--versions name=version ...] [--timing name=timing.jsonl ...] [--plain-table out.md]
-       [--drop id,id,...] [--ignore-kind]
+       [--drop id,id,...] [--ignore-kind] [--exclude-slots slots.txt]
 
 Per contract, every true variable (slot, offset, width, kind) weighs 1/df, df being the number of
 benchmark contracts whose layout holds that same tuple, and every predicted tuple that is not
@@ -20,6 +20,8 @@ whose layout holds an ERC-7201 namespace), compiler_unseen (headline contracts b
 solc releases), vyper and headline_unflagged (the headline without contracts whose selectors are close to a
 development contract's). --drop removes contracts from the set before scoring, for every tool.
 --ignore-kind matches on slot, offset and width only, so a wrong kind no longer costs a variable.
+--exclude-slots slots.txt leaves the listed slots out of the labels and of every tool's predictions
+(one slot per line, hex, "#" starts a comment), so a variable there neither counts nor costs.
 
 Time is the median wall time per contract relative to the reference tool. A prediction file run
 elsewhere (Gigahorse needs Docker) carries ref_wall_ms, the reference tool's time on the same
@@ -39,6 +41,7 @@ from operator import itemgetter
 
 KINDS = {"scalar", "map", "dyn_array", "bytes"}
 IGNORE_KIND = False
+EXCLUDED_SLOTS = set()
 
 
 def norm(v):
@@ -52,6 +55,8 @@ def norm(v):
     if kind != "scalar":
         off, w = 0, 32
     if not (0 <= off <= 31 and 1 <= w <= 32 and off + w <= 32):
+        return None
+    if slot in EXCLUDED_SLOTS:
         return None
     return (slot, off, w, "" if IGNORE_KIND else kind)
 
@@ -176,7 +181,7 @@ def median(xs):
 
 def main():
     args = sys.argv[1:]
-    global IGNORE_KIND
+    global IGNORE_KIND, EXCLUDED_SLOTS
     opts = {"--ref": None, "--json": None, "--table": None, "--plain-table": None, "--drop": ""}
     versions, timing, tools, rest = {}, {}, {}, []
     i = 0
@@ -188,6 +193,12 @@ def main():
         elif a == "--ignore-kind":
             IGNORE_KIND = True
             i += 1
+        elif a == "--exclude-slots":
+            for line in open(args[i + 1]):
+                h = line.split("#", 1)[0].strip().lower().removeprefix("0x")
+                if h:
+                    EXCLUDED_SLOTS.add("0x" + h.rjust(64, "0"))
+            i += 2
         elif a == "--versions":
             i += 1
             while i < len(args) and not args[i].startswith("--"):
