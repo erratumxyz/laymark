@@ -4,7 +4,7 @@ Every open-source tool we found that recovers storage variables from bytecode al
 
 | Tool | Version | How it runs | Settings |
 | --- | --- | --- | --- |
-| Gigahorse | 96a8bb7 (source) | `gigahorse/run.sh`, Docker | `storage_layout.dl` reads the storage modelling library (`StorageVariable`, `TightlyPackedVariable`, mapping and array constructs, inferred types); `-T 60 -j 2` |
+| Gigahorse | e5a3a26 (source) | `gigahorse/run.sh`, Docker | `storage_layout.dl` reads the storage modelling library (`StorageVariable`, `TightlyPackedVariable`, mapping and array constructs, inferred types); `-T 60 -j 2` |
 | heimdall-rs | 0.9.3 (release binary) | `heimdall/heimdall_storage.py` | `decompile --include-yul --skip-resolving -t 55000`, slots and selectors parsed from the Yul output, which keeps raw slot numbers; stopped at 60 s or 2 GB (`--max-rss-mb`) |
 | evmole | 0.10.1 (PyPI) | `evmole_storage.py` | `contract_info(code, storage=True)`, no time cap of its own |
 | storage-layout-extractor | 61f31ae (source) | `smlxl/` line server | conflicted and unknown types dropped (`SLE_CONFLICTS=drop`), which scores higher than keeping them as full words |
