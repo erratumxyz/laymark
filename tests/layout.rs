@@ -377,3 +377,10 @@ fn a_string_keeps_the_writer_of_its_length_word() {
     let (_, writers) = selectors("tests/fixtures/access.hex", 0, 0);
     assert_eq!(writers, ["0xbf530969"]); // setLabel
 }
+
+/// `last = total` reads `total`, though the loaded word goes straight back to storage.
+#[test]
+fn a_value_read_to_be_stored_keeps_its_reader() {
+    let (readers, _) = selectors("tests/fixtures/access.hex", 2, 0);
+    assert_eq!(readers, ["0x1003e2d2", "0xe4d06d82"]); // add, keep
+}

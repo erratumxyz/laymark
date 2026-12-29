@@ -458,14 +458,27 @@ fn looks_like_opaque_bitfield_slot(entries: &[(Selector, StorageElement)]) -> bo
 #[derive(Default)]
 struct Storage {
     loaded: SlotHashMap,
+    /// Loads whose value went on into a store. They say nothing about the variable's type, but
+    /// the function did read it.
+    copied: Vec<Rc<RefCell<StorageElement>>>,
 }
 impl Storage {
-    fn remove(&mut self, val: &Rc<RefCell<StorageElement>>) {
+    /// Takes the loads behind a stored value out of the type analysis, noting those that are
+    /// reads all the same.
+    fn remove(&mut self, val: &Rc<RefCell<StorageElement>>, written_back: bool) {
         let key = {
             let val = val.borrow();
             (val.domain, val.slot_key.clone())
         };
-        self.loaded.get_mut(&key).unwrap().retain(|x| x != val);
+        self.loaded.get_mut(&key).unwrap().retain(|x| {
+            if x != val {
+                return true;
+            }
+            if !x.borrow().is_write && !(written_back && Rc::ptr_eq(x, val)) {
+                self.copied.push(x.clone());
+            }
+            false
+        });
     }
 
     fn store(
@@ -490,10 +503,7 @@ impl Storage {
         slot: Element<Label>,
         is_write: bool,
     ) -> Rc<RefCell<StorageElement>> {
-        let slot_expr = match slot.label {
-            Some(Label::Keccak(_, expr)) => expr,
-            _ => SlotExpr::Plain(slot.data),
-        };
+        let slot_expr = slot_expr_of(&slot);
         let (slot_key, canonical_slot, stype) = normalize_slot_expr(&slot_expr);
 
         let v = Rc::new(RefCell::new(StorageElement {
@@ -512,6 +522,13 @@ impl Storage {
             .or_default()
             .push(v.clone());
         v
+    }
+}
+
+fn slot_expr_of(slot: &Element<Label>) -> SlotExpr {
+    match &slot.label {
+        Some(Label::Keccak(_, expr)) => expr.clone(),
+        _ => SlotExpr::Plain(slot.data),
     }
 }
 
@@ -759,7 +776,15 @@ fn analyze(
             if let Some(Label::Loaded(ref sl)) = value.label
                 && sl.borrow().domain == domain
             {
-                st.remove(sl);
+                // A packed field is written in place: its slot is loaded, masked, combined with
+                // the new value and stored back. That load is not a read of anything.
+                let written_back = {
+                    let load = sl.borrow();
+                    load.last_and.is_some()
+                        && load.last_or2.is_some()
+                        && load.slot_key == normalize_slot_expr(&slot_expr_of(&slot)).0
+                };
+                st.remove(sl, written_back);
             }
 
             match value.label {
@@ -1014,7 +1039,7 @@ fn analyze_one_function(
     arguments: &[DynSolType],
     is_fallback: bool,
     gas_limit: u32,
-) -> SlotHashMap {
+) -> Storage {
     let calldata = CallDataImpl::<Label>::new(selector, arguments);
     let mut vm = Vm::new(code, &calldata);
 
@@ -1025,7 +1050,7 @@ fn analyze_one_function(
         if let Some(g) = execute_until_function_start(&mut vm, gas_limit) {
             gas_used += g;
         } else {
-            return st.loaded;
+            return st;
         }
     }
 
@@ -1034,7 +1059,8 @@ fn analyze_one_function(
         gas_used += analyze_rec(vm, &mut st, gas_limit - gas_used, 0);
     }
 
-    st.loaded
+    st.loaded = st
+        .loaded
         .into_iter()
         .map(|(k, v)| {
             // Filter out impossible packed entries: full-slot/container types cannot start mid-slot.
@@ -1047,7 +1073,8 @@ fn analyze_one_function(
                 .collect();
             (k, unify_container_slot(v))
         })
-        .collect()
+        .collect();
+    st
 }
 
 /// A slot seen as a string or a mapping is that one variable. Accesses to it typed otherwise (a
@@ -1092,15 +1119,34 @@ type SlotRecords = BTreeMap<(Slot, u8), Vec<(Selector, StorageElement)>>;
 struct DomainSlotRecords {
     persistent: SlotRecords,
     transient: SlotRecords,
+    persistent_copied: CopiedReads,
+    transient_copied: CopiedReads,
 }
+
+/// Readers of values that went on into a store, by slot and offset.
+type CopiedReads = BTreeMap<(Slot, u8), BTreeSet<Selector>>;
 
 pub(crate) struct StorageLayouts {
     pub storage: Vec<StorageRecord>,
     pub transient_storage: Vec<StorageRecord>,
 }
 
-fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, loaded: SlotHashMap) {
-    for elements in loaded.into_values() {
+fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, st: Storage) {
+    for element in st.copied {
+        let value = element.borrow();
+        let Some(slot) = value.slot else {
+            continue;
+        };
+        let copied = match value.domain {
+            StorageDomain::Persistent => &mut records.persistent_copied,
+            StorageDomain::Transient => &mut records.transient_copied,
+        };
+        copied
+            .entry((slot, value.rshift))
+            .or_default()
+            .insert(selector);
+    }
+    for elements in st.loaded.into_values() {
         for element in elements {
             let value = element.borrow();
             let Some(slot) = value.slot else {
@@ -1120,6 +1166,7 @@ fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, loa
 
 fn finalize_slot_records(
     slot_records: SlotRecords,
+    copied: CopiedReads,
     fallback_selector: Selector,
 ) -> Vec<StorageRecord> {
     let mut normalized_slot_records = BTreeMap::new();
@@ -1178,6 +1225,11 @@ fn finalize_slot_records(
             }
         }
 
+        // Only for variables the type analysis found: a copied load does not make one.
+        if let Some(selectors) = copied.get(&(slot, offset)) {
+            reads.extend(selectors.iter().filter(|&&s| s != fallback_selector));
+        }
+
         records.push(StorageRecord {
             slot,
             offset,
@@ -1219,9 +1271,8 @@ where
             let share = (g - now) / ((nfun - idx) as u64);
             crate::deadline::set_local(Some(now.saturating_add(share.saturating_mul(2))));
         }
-        let loaded =
-            analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);
-        collect_slot_records(&mut slot_records, selector, loaded);
+        let st = analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);
+        collect_slot_records(&mut slot_records, selector, st);
     }
 
     crate::deadline::set_local(None);
@@ -1229,7 +1280,15 @@ where
     collect_slot_records(&mut slot_records, fallback_selector, fallback);
 
     StorageLayouts {
-        storage: finalize_slot_records(slot_records.persistent, fallback_selector),
-        transient_storage: finalize_slot_records(slot_records.transient, fallback_selector),
+        storage: finalize_slot_records(
+            slot_records.persistent,
+            slot_records.persistent_copied,
+            fallback_selector,
+        ),
+        transient_storage: finalize_slot_records(
+            slot_records.transient,
+            slot_records.transient_copied,
+            fallback_selector,
+        ),
     }
 }
