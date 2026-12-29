@@ -384,3 +384,25 @@ fn a_value_read_to_be_stored_keeps_its_reader() {
     let (readers, _) = selectors("tests/fixtures/access.hex", 2, 0);
     assert_eq!(readers, ["0x1003e2d2", "0xe4d06d82"]); // add, keep
 }
+
+/// The code names only `tiers[0]` and `tiers[i]`; each element is part of the same variable.
+#[test]
+fn every_element_of_a_fixed_array_gets_its_selectors() {
+    for n in 4..7 {
+        let (readers, writers) = selectors("tests/fixtures/access.hex", n, 0);
+        assert_eq!(readers, ["0x1fd4d70b"], "slot {n}"); // firstTier
+        assert_eq!(writers, ["0xa34e5990"], "slot {n}"); // setTier
+    }
+}
+
+/// In an array of one-slot structs the elements share selectors member by member.
+#[test]
+fn an_array_of_packed_structs_keeps_its_members_apart() {
+    for n in 0..4 {
+        let (_, writers) = selectors("tests/fixtures/pairs.hex", n, 0);
+        assert_eq!(writers, ["0x3c0af7b6"], "slot {n}"); // setA
+        let (readers, writers) = selectors("tests/fixtures/pairs.hex", n, 16);
+        assert_eq!(writers, ["0x47bf9b59"], "slot {n}"); // setB
+        assert_eq!(readers, ["0x53ed5fb6"], "slot {n}"); // getB, not getA
+    }
+}

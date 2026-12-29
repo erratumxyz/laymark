@@ -4,7 +4,7 @@
 //! storage) and the Vyper reader.
 
 use crate::{arrays, fields, ns_table, vyper};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::deadline::Budget;
 use crate::{ContractInfoArgs, Kind, Selector, StorageRecord, Variable, contract_info};
@@ -168,7 +168,6 @@ fn build_preds(records: &[StorageRecord]) -> Vec<Pred> {
 /// Within one slot, a scalar cannot run into the next scalar's offset: truncate its width.
 /// Then an interior hole between two scalars is one unseen variable of the hole's size.
 fn fix_packing(preds: &mut Vec<Pred>) {
-    use std::collections::BTreeMap;
     let mut offs: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     for p in preds.iter() {
         if p.kind == "scalar" {
@@ -1252,6 +1251,74 @@ fn fill_selectors(preds: &mut [Pred], records: &[StorageRecord]) {
     }
 }
 
+/// A fixed array is one variable, but indexed code reaches any element while the analysis
+/// records the access at one slot only. Give every element the readers and writers seen at any
+/// element; where a slot holds one element (which can be a struct) or less, at the same member
+/// of any element.
+fn share_array_selectors(
+    preds: &mut [Pred],
+    word_arrays: &[(u32, u32, u32)],
+    struct_arrays: &[(u32, u32, u32)],
+) {
+    // (base, slots, stride). A packed array has no stride and is one group.
+    let ranges = word_arrays
+        .iter()
+        .map(|&(base, n, per)| (base, u64::from(n.div_ceil(per)), u32::from(per == 1)))
+        .chain(
+            struct_arrays
+                .iter()
+                .map(|&(base, n, stride)| (base, u64::from(n) * u64::from(stride), stride)),
+        );
+    let mut by_slot: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, p) in preds.iter().enumerate() {
+        by_slot.entry(p.slot).or_default().push(i);
+    }
+    // Selectors gathered and copied in total. Far above any real contract; it bounds crafted
+    // input.
+    let mut budget: usize = 1 << 22;
+    for (base, slots, stride) in ranges {
+        let end = u64::from(base) + slots;
+        if end > (1 << 16) {
+            continue;
+        }
+        type Group = (Vec<usize>, Vec<Selector>, Vec<Selector>);
+        let mut groups: BTreeMap<(u32, u8), Group> = BTreeMap::new();
+        for (&slot, here) in by_slot.range(base..end as u32) {
+            for &i in here {
+                let p = &preds[i];
+                let Some(left) = budget.checked_sub(p.reads.len() + p.writes.len() + 1) else {
+                    return;
+                };
+                budget = left;
+                let member = if stride == 0 {
+                    (0, 0)
+                } else {
+                    ((slot - base) % stride, p.offset)
+                };
+                let group = groups.entry(member).or_default();
+                group.0.push(i);
+                group.1.extend_from_slice(&p.reads);
+                group.2.extend_from_slice(&p.writes);
+            }
+        }
+        for (members, mut reads, mut writes) in groups.into_values() {
+            reads.sort_unstable();
+            reads.dedup();
+            writes.sort_unstable();
+            writes.dedup();
+            let cost = members.len() * (reads.len() + writes.len() + 1);
+            let Some(left) = budget.checked_sub(cost) else {
+                return;
+            };
+            budget = left;
+            for i in members {
+                preds[i].reads.clone_from(&reads);
+                preds[i].writes.clone_from(&writes);
+            }
+        }
+    }
+}
+
 fn kind_of(kind: &str) -> Kind {
     match kind {
         "map" => Kind::Map,
@@ -1390,12 +1457,11 @@ fn recover_vars(code: &[u8]) -> Vec<Variable> {
                 add_shifted_fields(&mut preds, &shifted);
                 add_low_fields(&mut preds, &low);
             }
-            {
-                let (arrs, sarrs) = arrays::fixed_arrays(code);
-                expand_fixed_arrays(&mut preds, &arrs);
-                expand_struct_arrays(&mut preds, &sarrs);
-            }
+            let (arrs, sarrs) = arrays::fixed_arrays(code);
+            expand_fixed_arrays(&mut preds, &arrs);
+            expand_struct_arrays(&mut preds, &sarrs);
             fill_selectors(&mut preds, &records);
+            share_array_selectors(&mut preds, &arrs, &sarrs);
             let mut out = preds_to_vars(&preds);
             let hp = high_preds(&records, code);
             if !hp.is_empty() {
