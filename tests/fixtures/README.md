@@ -15,9 +15,10 @@ contract Namespaced {
 }
 ```
 
-`access.hex`, `pairs.hex` and `packed_writes.hex` are the runtime code of the `.sol` files of the
-same names, compiled with solc 0.8.30 `--optimize --no-cbor-metadata --bin-runtime`. The tests check which
-functions are reported as reading and writing their variables.
+`access.hex`, `pairs.hex`, `packed_writes.hex` and `packed_rmw.hex` are the runtime code of the
+`.sol` files of the same names, compiled with solc 0.8.30 `--optimize --no-cbor-metadata
+--bin-runtime` (`packed_rmw.sol` with `--via-ir` too). The tests check which functions are reported
+as reading and writing their variables.
 
 Deployed code, read with `eth_getCode` on 2026-12-10, for the proxy tests:
 

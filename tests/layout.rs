@@ -413,3 +413,24 @@ fn a_write_to_a_mapped_struct_field_is_a_write_to_the_mapping() {
     let (_, writers) = selectors("tests/fixtures/packed_writes.hex", 0, 0);
     assert_eq!(writers, ["0x42966c68", "0xa0712d68"]); // burn, mint
 }
+
+/// Setting a field loads the word, replaces some bytes and stores it: that writes the field, it
+/// does not read the others. Two fields set by one store are both written.
+#[test]
+fn a_packed_write_is_credited_to_the_bytes_it_replaces() {
+    let (readers, _) = selectors("tests/fixtures/packed_writes.hex", 0, 0);
+    assert_eq!(readers, ["0x9507d39a"]); // get, not mint
+    for offset in [0, 1] {
+        let (_, writers) = selectors("tests/fixtures/packed_writes.hex", 3, offset);
+        assert_eq!(writers, ["0x35f2e0a7"], "offset {offset}"); // both
+    }
+}
+
+/// Built with the IR pipeline, `n += 1` reads `n` and writes it back from one load: the load is
+/// still a read.
+#[test]
+fn a_counter_in_a_packed_word_keeps_its_reader() {
+    let (readers, writers) = selectors("tests/fixtures/packed_rmw.hex", 0, 0);
+    assert_eq!(readers, ["0x371303c0", "0x68110b2f"]); // inc, bump
+    assert_eq!(writers, ["0x24b8ba5f", "0x371303c0"]); // set, inc
+}
