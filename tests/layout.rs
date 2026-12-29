@@ -406,3 +406,10 @@ fn an_array_of_packed_structs_keeps_its_members_apart() {
         assert_eq!(readers, ["0x53ed5fb6"], "slot {n}"); // getB, not getA
     }
 }
+
+/// `owners[id].gone = true` writes a byte in the middle of a mapped struct's second word.
+#[test]
+fn a_write_to_a_mapped_struct_field_is_a_write_to_the_mapping() {
+    let (_, writers) = selectors("tests/fixtures/packed_writes.hex", 0, 0);
+    assert_eq!(writers, ["0x42966c68", "0xa0712d68"]); // burn, mint
+}

@@ -226,6 +226,13 @@ impl StorageType {
         )
     }
 
+    fn is_container(&self) -> bool {
+        matches!(
+            self,
+            StorageType::Map(..) | StorageType::Base(DynSolType::Array(_))
+        )
+    }
+
     fn requires_zero_offset(&self) -> bool {
         match self {
             StorageType::Map(_, _) => true,
@@ -1057,6 +1064,15 @@ fn analyze_one_function(
     #[allow(unused_assignments)]
     if gas_used < gas_limit {
         gas_used += analyze_rec(vm, &mut st, gas_limit - gas_used, 0);
+    }
+
+    // A mapping or dynamic array slot holds no packed fields: an access at an offset is one to a
+    // field of a value it holds, so it is an access to the variable.
+    for e in st.loaded.values().flatten().chain(&st.copied) {
+        let mut e = e.borrow_mut();
+        if e.stype.is_container() {
+            e.rshift = 0;
+        }
     }
 
     st.loaded = st
