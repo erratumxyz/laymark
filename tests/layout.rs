@@ -358,3 +358,22 @@ fn huge_keccak_preimage_is_rejected() {
     let _ = recover(&code);
     assert!(t.elapsed() < Duration::from_secs(2));
 }
+
+/// The readers and writers of the variable at `slot` and `offset`.
+fn selectors(path: &str, n: u64, offset: u8) -> (Vec<String>, Vec<String>) {
+    let layout = recover_with(&code(path), &Options::new().with_steps(100_000_000)).unwrap();
+    let want = slot(n);
+    let v = layout
+        .variables
+        .into_iter()
+        .find(|v| v.slot == want && v.offset == offset)
+        .unwrap_or_else(|| panic!("{path}: nothing at slot {n} offset {offset}"));
+    (v.readers, v.writers)
+}
+
+/// `label = v` writes the slot through the string's length word.
+#[test]
+fn a_string_keeps_the_writer_of_its_length_word() {
+    let (_, writers) = selectors("tests/fixtures/access.hex", 0, 0);
+    assert_eq!(writers, ["0xbf530969"]); // setLabel
+}

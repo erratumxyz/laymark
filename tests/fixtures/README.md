@@ -15,6 +15,10 @@ contract Namespaced {
 }
 ```
 
+`access.hex` is the runtime code of `access.sol`, compiled with solc 0.8.30 `--optimize
+--no-cbor-metadata --bin-runtime`. The tests check which functions are reported as reading and
+writing its variables.
+
 Deployed code, read with `eth_getCode` on 2026-12-10, for the proxy tests:
 
 | File | Contract |

@@ -1045,33 +1045,43 @@ fn analyze_one_function(
                     !(br.rshift > 0 && br.stype.requires_zero_offset())
                 })
                 .collect();
-            let string_like_elements: Vec<_> = v
-                .iter()
-                .filter(|e| e.borrow().stype.is_string_like())
-                .cloned()
-                .collect();
-            let map_elements: Vec<_> = v
-                .clone()
-                .into_iter()
-                .filter(|e| {
-                    let br = e.borrow();
-                    if let StorageType::Map(_, _) = br.stype {
-                        br.rshift == 0
-                    } else {
-                        false
-                    }
-                })
-                .collect();
-            (
-                k,
-                if !string_like_elements.is_empty() {
-                    string_like_elements
-                } else if !map_elements.is_empty() {
-                    map_elements
+            (k, unify_container_slot(v))
+        })
+        .collect()
+}
+
+/// A slot seen as a string or a mapping is that one variable. Accesses to it typed otherwise (a
+/// length word written as an integer, say) take its type, so their selectors are kept.
+fn unify_container_slot(v: Vec<Rc<RefCell<StorageElement>>>) -> Vec<Rc<RefCell<StorageElement>>> {
+    let is_root_map = |e: &StorageElement| e.rshift == 0 && matches!(e.stype, StorageType::Map(..));
+    let string = v
+        .iter()
+        .map(|e| e.borrow())
+        .find(|e| e.stype.is_string_like())
+        .map(|e| e.stype.clone());
+    let is_string = string.is_some();
+    let Some(container) = string.or_else(|| {
+        v.iter()
+            .map(|e| e.borrow())
+            .find(|e| is_root_map(e))
+            .map(|e| e.stype.clone())
+    }) else {
+        return v;
+    };
+    v.into_iter()
+        .filter(|e| e.borrow().rshift == 0)
+        .inspect(|e| {
+            let same_family = {
+                let e = e.borrow();
+                if is_string {
+                    e.stype.is_string_like()
                 } else {
-                    v
-                },
-            )
+                    is_root_map(&e)
+                }
+            };
+            if !same_family {
+                e.borrow_mut().stype = container.clone();
+            }
         })
         .collect()
 }
