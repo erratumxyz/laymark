@@ -1,5 +1,6 @@
 //! Namespaced storage structs (ERC-7201 / Diamond / custom bases) from verified contracts:
 //! base slot and every field (slot offset, byte offset, width, kind). ReentrancyGuard is left out.
+//! Entries that share a base are alternative layouts of one struct and sit next to each other.
 pub const NS_TABLE: &[(&str, &[(u16, u8, u8, &str)])] = &[
     (
         "0000000000000000000000000000000000000000000000a20d6e21d0e5255308",
@@ -902,6 +903,28 @@ pub const NS_TABLE: &[(&str, &[(u16, u8, u8, &str)])] = &[
             (4, 0, 20, "scalar"),
         ],
     ),
+    // The reference diamonds keep two other layouts at the same slot. Diamond-3:
+    // facetAddressAndSelectorPosition, selectors, supportedInterfaces, contractOwner.
+    (
+        "c8fcad8db84d3cc18b4c41d551ea0ee66dd599cde068d998e57d5e09332c131c",
+        &[
+            (0, 0, 32, "map"),
+            (1, 0, 32, "dyn_array"),
+            (2, 0, 32, "map"),
+            (3, 0, 20, "scalar"),
+        ],
+    ),
+    // Diamond-2: facets, selectorSlots, uint16 selectorCount, supportedInterfaces, contractOwner.
+    (
+        "c8fcad8db84d3cc18b4c41d551ea0ee66dd599cde068d998e57d5e09332c131c",
+        &[
+            (0, 0, 32, "map"),
+            (1, 0, 32, "map"),
+            (2, 0, 2, "scalar"),
+            (3, 0, 32, "map"),
+            (4, 0, 20, "scalar"),
+        ],
+    ),
     (
         "cb6c47b3daa6db10ae5e4ec1cf9f8100d11f82b57c506d550c00ec86c5cce1d2",
         &[
@@ -1307,3 +1330,17 @@ pub const NS_TABLE: &[(&str, &[(u16, u8, u8, &str)])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::NS_TABLE;
+
+    /// The alternative layouts of a base are taken with `chunk_by`, which sees only neighbours.
+    #[test]
+    fn layouts_of_one_base_sit_together() {
+        let mut bases = std::collections::HashSet::new();
+        for chunk in NS_TABLE.chunk_by(|a, b| a.0 == b.0) {
+            assert!(bases.insert(chunk[0].0), "{} is listed apart", chunk[0].0);
+        }
+    }
+}
