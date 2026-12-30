@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.8
+
+laymark lists the functions that read and write each variable. 0.1.8 corrects those lists on Solidity and reports them on Vyper.
+
+- Solidity: a `string` or `bytes` variable keeps the functions that write its length.
+- Solidity: members of a fixed array share their readers and writers, and a struct field written through a mapping or a dynamic array counts for the variable that holds it.
+- Solidity: a packed write is listed for the fields it replaces.
+- Solidity: a function that loads a value in order to store it elsewhere is listed as a reader.
+- Vyper: readers and writers are reported, mappings included.
+- Vyper: some 32-byte variables that 0.1.7 missed are found, those with a getter that are written straight from calldata.
+
+On the 1,490 published contracts reader and writer overlap goes from 88.7 to 93.1. The score (93.5), precision (94.8), recall (96.4) and F1 (95.6) are those of 0.1.7 to one decimal.
+
+The Vyper lists cost time. At the 40 ms budget of `--serve` the median on the published contracts, none of them Vyper, is 17 ms (evmole library 0.10.2: 9 ms). With no budget, on 600 contracts outside the benchmark (200 Vyper, 400 Solidity), the Vyper changes raise the median from 15.56 to 44.44 ms, and on the Vyper ones from 0.24 to 9.07 ms. The evmole library 0.10.2 takes 21.11 ms there: it is faster overall and on Solidity (19.17 against 92.94 ms), and laymark is faster on Vyper (9.07 against 39.64 ms).
+
+Two limits on Vyper: a loop over a string or fixed array can also list its function against the variables stored after it, and a function that sets an element of a dynamic array without changing its length is not listed as a writer. The other limits and the full figures are in [the report](benchmark/REPORT.md).
+
 ## 0.1.7
 
 The benchmark leaves five fixed storage slots out of every score, for every tool, from both the answer key and the predictions: the OpenZeppelin `ReentrancyGuard` slot and the four EIP-1967 slots (implementation, admin, beacon, rollback). The list is [`benchmark/excluded_slots.txt`](benchmark/excluded_slots.txt), with the derivation of each slot, and `score.py --exclude-slots` applies it. `run.sh`, `metrics.py` and the rivals' instructions pass the flag. The change was proposed by iliastsa in [nevillegrech/gigahorse-toolchain#231](https://github.com/nevillegrech/gigahorse-toolchain/issues/231).
