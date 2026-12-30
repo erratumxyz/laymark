@@ -73,7 +73,7 @@ Or hand it bytecode directly, as hex, `@file`, or `-` for stdin.
 
 Or try it in the browser, with nothing to install: [erratumxyz.github.io/laymark](https://erratumxyz.github.io/laymark/).
 
-It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy: 73.7 on 41 contracts and 58.4 on a held-out set of 352 (see [benchmark/REPORT.md](benchmark/REPORT.md#vyper)). It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
+It reads packed variables, mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines; Vyper works at lower accuracy: measured on 0.1.6, 73.7 on 41 contracts and 58.4 on a held-out set of 352 (see [benchmark/REPORT.md](benchmark/REPORT.md#vyper)). It does not invent variable names. [docs/USAGE.md](docs/USAGE.md) has the rest:
 
 - `laymark --serve` reads one bytecode per line and writes one JSON line each, for bulk runs: [Batches](docs/USAGE.md#batches).
 - `laymark mcp` is an MCP server on stdio, so an agent can ask for a layout by address: [Use from an agent](docs/USAGE.md#use-from-an-agent). MCP Registry name: `mcp-name: io.github.erratumxyz/laymark`
@@ -104,6 +104,10 @@ We scored laymark and three rival tools on 1,490 contracts verified on Sourcify 
 The table runs laymark at the 40 ms budget of `--serve`, which cut 763 of the 1,490 contracts short (51%); with no cut-off (`--steps 100000000`) it scores 93.3. On the full headline (1,724 contracts) laymark scores 91.4, 3.7 ahead of Gigahorse; on the shipped headline without its 278 near-duplicates of development contracts, 92.7, 4.5 ahead.
 
 Time is the median per contract, relative to laymark. Gigahorse's comes from an earlier run on its own over a sample of 300 of these contracts (3.1 s against laymark's 18.5 ms on them); the others are timed in the run. [benchmark/REPORT.md](benchmark/REPORT.md) has the method, every slice and rival, the plain precision and recall, where laymark is weaker (the evmole library is faster, Vyper scores lower) and how to rerun the table. The score leaves out five fixed storage slots for every tool, as proposed in [nevillegrech/gigahorse-toolchain#231](https://github.com/nevillegrech/gigahorse-toolchain/issues/231), and Gigahorse is run at its latest commit, `e5a3a26`; the notes at the top of the report give both, with the earlier correction to how our adapter reads static arrays.
+
+laymark also lists the functions that read and write each variable, scored by how far each list overlaps the labelled one. On the 1,490 contracts above that overlap is 93.1 for 0.1.8 and 88.7 for 0.1.7, and evmole.com's run of 28 December scores 96.3. The median on them, none a Vyper contract, is 17 ms at the 40 ms budget, against 9 ms for the evmole library 0.10.2 (the table above ran 0.10.1).
+
+On 600 contracts outside the benchmark (200 Vyper, releases 0.3.10 to 0.4.3, and 400 Solidity across 31 chains, testnets included), with no time budget, overlap is 89.25 for 0.1.8 on the 590 contracts where it can be scored and 81.84 for the evmole library 0.10.2 on its 553; on the 551 they share, laymark's lead is 7.32 points (95% CI 5.96, 8.62). The Vyper lists raise laymark's median there from 15.56 to 44.44 ms, and on the Vyper contracts from 0.24 to 9.07 ms. The library is faster overall (a median of 21.11 ms against 44.44) and on Solidity (19.17 against 92.94 ms), and laymark is faster on Vyper (9.07 against 39.64 ms). The figures and the known limits are in [benchmark/REPORT.md](benchmark/REPORT.md).
 
 ## Licence
 

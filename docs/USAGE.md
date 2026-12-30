@@ -43,7 +43,7 @@ A storage layout is what an indexer reads, what a fork test overrides, what an u
 
 ## What it reads
 
-It reads packed variables (each field with its own offset and width), mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines. It also lists the selectors that read and write each variable. It will not invent variable names or reach inside a mapping to recover a struct. Vyper works too, at lower accuracy (73.7 on 41 contracts and 58.4 on a held-out set of 352, see [the report](../benchmark/REPORT.md#vyper)) and without selectors.
+It reads packed variables (each field with its own offset and width), mappings, dynamic arrays, strings and bytes, ERC-7201 namespaces, and Solidity from both the legacy and via-IR pipelines. It also lists the selectors that read and write each variable. It will not invent variable names or reach inside a mapping to recover a struct. Vyper works too, at lower accuracy: measured on 0.1.6, 73.7 on 41 contracts and 58.4 on a held-out set of 352 (see [the report](../benchmark/REPORT.md#vyper)).
 
 A contract analysed on its own (on the command line, as code or an address, or through the MCP server) gets a 2000 ms budget, enough for all but a few large contracts to finish. `--serve` and the library get 40 ms, so a bulk run stays fast; the benchmark runs `laymark --serve`, so it is measured at 40 ms. `--budget-ms` (`budget_ms` in MCP) sets either one.
 
@@ -74,13 +74,13 @@ laymark: looks like an OpenZeppelin (pre-EIP-1967) proxy; implementation 0x43506
 
 $ laymark --table --follow-proxy --rpc https://ethereum-rpc.publicnode.com 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
 slot  offset  width  kind       readers  writers
-0x0        0     20  scalar           6        2
-0x1        0     20  scalar          21        3
-0x1       20      1  scalar          17        1
-0x2        0     20  scalar           3        2
+0x0        0     20  scalar           7        2
+0x1        0     20  scalar          21        2
+0x1       20      1  scalar          17        2
+0x2        0     20  scalar           4        2
 0x3        0     32  map              1        1
-0x4        0     32  bytes           12        0
-0x5        0     32  bytes            3        0
+0x4        0     32  bytes           12        2
+0x5        0     32  bytes            3        2
 0x6        0      1  scalar           2        1
 …
 laymark: followed an OpenZeppelin (pre-EIP-1967) proxy at 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 to its implementation 0x43506849d7c04f9138d1a2050bbf3a0c054402dd
