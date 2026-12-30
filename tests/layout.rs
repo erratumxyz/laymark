@@ -457,3 +457,17 @@ fn a_counter_in_a_packed_word_keeps_its_reader() {
     assert_eq!(readers, ["0x371303c0", "0x68110b2f"]); // inc, bump
     assert_eq!(writers, ["0x24b8ba5f", "0x371303c0"]); // set, inc
 }
+
+#[test]
+fn vyper_selectors_follow_writes_to_nested_mapping_roots() {
+    let path = "tests/fixtures/vyper_t.hex";
+    let (readers, writers) = selectors(path, 3, 0);
+    assert_eq!(readers, ["0x2ddbd13a", "0xb9ee64d9"]); // total, set_all
+    assert_eq!(writers, ["0xb9ee64d9"]);
+    let (readers, writers) = selectors(path, 4, 0);
+    assert_eq!(readers, ["0x5580f72a"]); // bal
+    assert_eq!(writers, ["0xb9ee64d9"]);
+    let (readers, writers) = selectors(path, 5, 0);
+    assert_eq!(readers, ["0x775ad527"]); // allow
+    assert_eq!(writers, ["0xb9ee64d9"]);
+}

@@ -472,8 +472,16 @@ fn looks_like_opaque_bitfield_slot(entries: &[(Selector, StorageElement)]) -> bo
     has_suspicious_root && !has_legitimate_root
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum StorageDialect {
+    #[default]
+    Solidity,
+    Vyper,
+}
+
 #[derive(Default)]
 struct Storage {
+    dialect: StorageDialect,
     loaded: SlotHashMap,
     /// Loads whose value went on into a store. They say nothing about the variable's type, but
     /// the function did read it.
@@ -1067,8 +1075,13 @@ fn analyze(
             );
 
             if sz == 64 {
-                let (_val, used) = vm.memory.load_element(off); // value
-                let (sval, sused) = vm.memory.load_element(off + 32); // slot
+                // Solidity hashes (key, slot). Vyper hashes (slot, key).
+                let (key_off, slot_off) = match st.dialect {
+                    StorageDialect::Solidity => (off, off + 32),
+                    StorageDialect::Vyper => (off + 32, off),
+                };
+                let (_, used) = vm.memory.load_element(key_off);
+                let (sval, sused) = vm.memory.load_element(slot_off);
                 let key_type = match full_word_label(&used.chunks, 32) {
                     Some(Label::Typed(tp)) => tp.clone(),
                     _ => DynSolType::Uint(256),
@@ -1085,7 +1098,7 @@ fn analyze(
                         base: Box::new(base_expr),
                     };
                 }
-            } else if sz > 32 {
+            } else if sz > 32 && st.dialect == StorageDialect::Solidity {
                 let key_size = sz - 32;
                 let (sval, sused) = vm.memory.load_element(off + key_size);
                 let (base_expr, base_depth) = word_slot_expr(sval.data, &sused.chunks);
@@ -1110,7 +1123,7 @@ fn analyze(
                         base: Box::new(base_expr),
                     };
                 }
-            } else if sz == 32 {
+            } else if sz == 32 && st.dialect == StorageDialect::Solidity {
                 let (val, used) = vm.memory.load_element(off); // value
                 let (base_expr, base_depth) = word_slot_expr(val.data, &used.chunks);
                 depth = base_depth;
@@ -1195,11 +1208,15 @@ fn analyze_one_function(
     arguments: &[DynSolType],
     is_fallback: bool,
     gas_limit: u32,
+    dialect: StorageDialect,
 ) -> Storage {
     let calldata = CallDataImpl::<Label>::new(selector, arguments);
     let mut vm = Vm::new(code, &calldata);
 
-    let mut st = Storage::default();
+    let mut st = Storage {
+        dialect,
+        ..Storage::default()
+    };
     let mut gas_used = 0;
 
     if !is_fallback {
@@ -1468,7 +1485,12 @@ fn credit_packed_writes(
     }
 }
 
-pub(crate) fn contract_storage<I, D>(code: &[u8], functions: I, gas_limit: u32) -> StorageLayouts
+pub(crate) fn contract_storage<I, D>(
+    code: &[u8],
+    functions: I,
+    gas_limit: u32,
+    dialect: StorageDialect,
+) -> StorageLayouts
 where
     I: IntoIterator<Item = (Selector, usize, D)>,
     D: AsRef<[DynSolType]>,
@@ -1497,12 +1519,20 @@ where
             let share = (g - now) / ((nfun - idx) as u64);
             crate::deadline::set_local(Some(now.saturating_add(share.saturating_mul(2))));
         }
-        let st = analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);
+        let st = analyze_one_function(
+            code,
+            selector,
+            arguments.as_ref(),
+            false,
+            real_gas_limit,
+            dialect,
+        );
         collect_slot_records(&mut slot_records, selector, st);
     }
 
     crate::deadline::set_local(None);
-    let fallback = analyze_one_function(code, fallback_selector, &[], true, real_gas_limit);
+    let fallback =
+        analyze_one_function(code, fallback_selector, &[], true, real_gas_limit, dialect);
     collect_slot_records(&mut slot_records, fallback_selector, fallback);
 
     StorageLayouts {
