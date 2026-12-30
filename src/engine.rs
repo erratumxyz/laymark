@@ -211,8 +211,8 @@ fn fix_packing(preds: &mut Vec<Pred>) {
 fn inline_string_slots(code: &[u8], wanted: &HashSet<u32>) -> Option<HashSet<u32>> {
     /// Instructions read after the push, and from the routine's first instruction.
     const REACH: usize = 40;
-    /// Instructions scanned whatever the budget says: a deployed contract holds at most 24,576
-    /// bytes (EIP-170), and the scan runs after the analysis, which may have used it all.
+    /// Instructions scanned whatever the budget says, one per byte of the largest deployed
+    /// contract (EIP-170): the scan runs after the analysis, which may have used it all.
     const ALWAYS: usize = 24_576;
     let ops: Vec<(usize, op::OpCode, u32)> = iterate_code(code, 0, None)
         .map(|(pc, CodeOp { op, arg, .. })| {
@@ -236,7 +236,7 @@ fn inline_string_slots(code: &[u8], wanted: &HashSet<u32>) -> Option<HashSet<u32
     };
     let mut found = HashSet::new();
     for (i, &(_, o, slot)) in ops.iter().enumerate() {
-        if i >= ALWAYS && i % 256 == 0 && crate::deadline::expired_now() {
+        if i >= ALWAYS && crate::deadline::expired() {
             return None;
         }
         if !matches!(o, op::PUSH1 | op::PUSH2) || !wanted.contains(&slot) || found.contains(&slot) {
@@ -1137,15 +1137,16 @@ fn drop_map_elements(
     let mut buf = [0u8; 64];
     let span = U256::from(16u64);
     // The analysis may have used the whole budget, and such a contract has the most slots to
-    // remove, so the first hashes always run. Keys are the outer loop: if the budget stops the
-    // pass, every mapping has still been tried against the first constants.
+    // remove, so the first hashes always run, and each one after them costs a step. Keys are the
+    // outer loop: if the budget stops the pass, every mapping has still been tried against the
+    // first constants.
     const ALWAYS: usize = 1 << 16;
     let mut hashed = 0usize;
     'keys: for k in &keys {
         buf[..32].copy_from_slice(k);
         for m in &maps {
             hashed += 1;
-            if hashed > ALWAYS && hashed.is_multiple_of(256) && crate::deadline::expired_now() {
+            if hashed > ALWAYS && crate::deadline::expired() {
                 break 'keys;
             }
             buf[32..].copy_from_slice(m);
@@ -1764,29 +1765,33 @@ mod tests {
     #[test]
     fn hostile_constants_and_mappings_stop_at_the_budget() {
         let code = pushes(0..5000);
-        let mut out: Vec<_> = (0..4000u32)
+        let mappings: Vec<_> = (0..4000u32)
             .map(|i| (word(&format!("{:x}", 0x10000 + i)), 0, 32, "map"))
             .collect();
-        crate::deadline::start(Budget::Millis(1));
-        let start = std::time::Instant::now();
-        drop_map_elements(&mut out, &[], &code);
-        assert!(crate::deadline::was_hit());
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(5),
-            "took {:?}",
-            start.elapsed()
-        );
-        crate::deadline::clear();
+        for budget in [Budget::Millis(1), Budget::Steps(1_000)] {
+            let mut out = mappings.clone();
+            crate::deadline::start(budget);
+            let start = std::time::Instant::now();
+            drop_map_elements(&mut out, &[], &code);
+            assert!(crate::deadline::was_hit(), "{budget:?}");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "{budget:?} took {:?}",
+                start.elapsed()
+            );
+            crate::deadline::clear();
+        }
     }
 
-    /// With no budget left, the string scan still reads a deployed contract whole, and gives up on
-    /// longer code.
+    /// The string scan reads a deployed contract whole even on a short budget, and each
+    /// instruction after those costs a step, so it gives up on longer code.
     #[test]
     fn the_string_length_scan_stops_at_the_budget_on_oversized_code() {
         let wanted = HashSet::from([0]);
-        crate::deadline::start(Budget::Steps(0));
+        crate::deadline::start(Budget::Steps(1_000));
         assert!(inline_string_slots(&[0x60, 0x00].repeat(1_000), &wanted).is_some());
         assert!(inline_string_slots(&[0x60, 0x00].repeat(100_000), &wanted).is_none());
+        assert!(crate::deadline::was_hit());
         crate::deadline::clear();
     }
 }
