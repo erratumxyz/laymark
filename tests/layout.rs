@@ -426,6 +426,29 @@ fn a_packed_write_is_credited_to_the_bytes_it_replaces() {
     }
 }
 
+#[test]
+fn a_write_to_an_unrecovered_packed_field_does_not_write_its_neighbor() {
+    let (readers, writers) = selectors("tests/fixtures/packed_missing.hex", 0, 0);
+    assert_eq!(readers, ["0x3df4ddf4"]); // first
+    assert!(
+        writers.is_empty(),
+        "touch only writes the upper field: {writers:?}"
+    );
+}
+
+#[test]
+fn clearing_interior_bits_keeps_the_wider_words_writer() {
+    for path in [
+        "tests/fixtures/packed_word_clear.hex",
+        "tests/fixtures/packed_word_clear_ir.hex",
+    ] {
+        let (_, writers) = selectors(path, 0, 0);
+        assert_eq!(writers, ["0x02329a29", "0x52efea6e", "0xfc5c670c"]); // pause, clear, setAll
+    }
+    let (_, writers) = selectors("tests/fixtures/packed_word_mid.hex", 0, 0);
+    assert_eq!(writers, ["0x17d34c54", "0x3927f6af", "0x5b4b73a9"]); // setMid, setFlag, setData
+}
+
 /// Built with the IR pipeline, `n += 1` reads `n` and writes it back from one load: the load is
 /// still a read.
 #[test]

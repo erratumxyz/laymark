@@ -270,6 +270,7 @@ struct StorageElement {
     stype: StorageType,
     rshift: u8, // in bytes
     is_write: bool,
+    whole_word_write: bool,
     last_and: Option<U256>,
     last_or2: Option<Element<Label>>,
     /// The mask of the bytes kept from this load when a field of its word is written. A mask of
@@ -533,6 +534,7 @@ impl Storage {
             stype,
             rshift: 0,
             is_write,
+            whole_word_write: false,
             last_and: None,
             last_or2: None,
             kept: None,
@@ -895,7 +897,7 @@ fn analyze(
             // A packed field is written in place: its slot is loaded, the field's bytes are
             // cleared, the new value is or'd in and the word is stored back. The store is then a
             // write of the cleared bytes, and the load is not a read of anything.
-            let (target, canonical_slot, _) = normalize_slot_expr(&slot_expr_of(&slot));
+            let (target, canonical_slot, target_type) = normalize_slot_expr(&slot_expr_of(&slot));
             let load = rebuild_rank(&value).map(|(sl, _)| sl).filter(|sl| {
                 let load = sl.borrow();
                 load.domain == domain && load.slot_key == target
@@ -903,8 +905,13 @@ fn analyze(
             let packed = load.is_some() && canonical_slot.is_some();
             if let (Some(load), Some(to_slot)) = (&load, canonical_slot) {
                 let cleared = load.borrow().kept.and_then(cleared_bytes).unwrap_or(0);
-                for (from, to) in byte_runs(cleared) {
-                    st.packed.push((domain, to_slot, from, to));
+                if target_type.is_container() && cleared != 0 {
+                    // A write to an element belongs to the container at offset zero.
+                    st.packed.push((domain, to_slot, 0, 1));
+                } else {
+                    for (from, to) in byte_runs(cleared) {
+                        st.packed.push((domain, to_slot, from, to));
+                    }
                 }
                 // With a value the analysis knows nothing about, the load stays for what its
                 // masks say about the variable.
@@ -926,6 +933,13 @@ fn analyze(
                 st.remove(sl, written_back);
             }
 
+            let whole_word_write = !packed
+                && matches!(
+                    value.label,
+                    Some(Label::Typed(
+                        DynSolType::Uint(256) | DynSolType::Int(256) | DynSolType::FixedBytes(32)
+                    ))
+                );
             let written = match value.label {
                 Some(Label::Typed(t)) => st.store(domain, slot, 0, t),
                 Some(Label::Loaded(sl)) => {
@@ -958,9 +972,9 @@ fn analyze(
                 }
                 _ => st.store(domain, slot, 0, DynSolType::Uint(256)),
             };
-            if packed {
-                written.borrow_mut().quiet = true;
-            }
+            let mut written = written.borrow_mut();
+            written.quiet = packed;
+            written.whole_word_write = whole_word_write;
         }
 
         StepResult {
@@ -1278,6 +1292,7 @@ struct DomainSlotRecords {
 
 /// Readers of values that went on into a store, by slot and offset.
 type CopiedReads = BTreeMap<(Slot, u8), BTreeSet<Selector>>;
+type WholeWordWrites = BTreeMap<(Slot, u8), (u8, BTreeSet<Selector>)>;
 
 /// Writers of bytes `[from, to)` of a slot, from packed writes.
 type PackedWrites = Vec<(Slot, u8, u8, Selector)>;
@@ -1367,10 +1382,11 @@ fn finalize_slot_records(
     }
 
     let mut records = Vec::with_capacity(normalized_slot_records.len());
-    let mut widths = Vec::with_capacity(normalized_slot_records.len());
+    let mut whole_word_writers = BTreeMap::new();
     for ((slot, offset), entries) in normalized_slot_records {
         let mut reads = BTreeSet::new();
         let mut writes = BTreeSet::new();
+        let mut whole_writes = BTreeSet::new();
         let mut best_type = StorageType::Base(DynSolType::Uint(256));
         let mut best_score = best_type.get_score();
 
@@ -1378,6 +1394,9 @@ fn finalize_slot_records(
             if selector != fallback_selector && (!element.quiet || element.extracted) {
                 if element.is_write {
                     writes.insert(selector);
+                    if element.whole_word_write {
+                        whole_writes.insert(selector);
+                    }
                 } else {
                     reads.insert(selector);
                 }
@@ -1395,7 +1414,16 @@ fn finalize_slot_records(
             reads.extend(selectors.iter().filter(|&&s| s != fallback_selector));
         }
 
-        widths.push(byte_width(&best_type));
+        if !whole_writes.is_empty() {
+            let width = match best_type {
+                StorageType::Base(DynSolType::Uint(bits) | DynSolType::Int(bits)) => {
+                    (bits / 8) as u8
+                }
+                StorageType::Base(DynSolType::FixedBytes(bytes)) => bytes as u8,
+                _ => 0,
+            };
+            whole_word_writers.insert((slot, offset), (offset.saturating_add(width), whole_writes));
+        }
         records.push(StorageRecord {
             slot,
             offset,
@@ -1405,47 +1433,36 @@ fn finalize_slot_records(
         });
     }
 
-    credit_packed_writes(&mut records, &widths, packed, fallback_selector);
+    credit_packed_writes(&mut records, packed, &whole_word_writers, fallback_selector);
     records
 }
 
-fn byte_width(stype: &StorageType) -> u8 {
-    match stype {
-        StorageType::Base(DynSolType::Uint(bits) | DynSolType::Int(bits)) => (bits / 8) as u8,
-        StorageType::Base(DynSolType::Address) => 20,
-        StorageType::Base(DynSolType::Bool) => 1,
-        StorageType::Base(DynSolType::FixedBytes(bytes)) => *bytes as u8,
-        _ => 32,
-    }
-}
-
-/// Gives a packed write to the variables whose bytes it replaces: those that start in the written
-/// range, and the one covering its first byte when none starts there.
+/// Credits variables starting in the written range. An interior write without a starting
+/// variable belongs to a wider field only when another selector stores a typed whole word there.
 fn credit_packed_writes(
     records: &mut [StorageRecord],
-    widths: &[u8],
     packed: PackedWrites,
+    whole_word_writers: &WholeWordWrites,
     fallback_selector: Selector,
 ) {
     for (slot, from, to, selector) in packed {
         if selector == fallback_selector {
             continue;
         }
-        let first = records.partition_point(|r| r.slot < slot);
-        let end = records.partition_point(|r| r.slot <= slot);
-        let slot_records = &records[first..end];
-        let mut hit: Vec<usize> = (first..end)
-            .filter(|&i| (from..to).contains(&records[i].offset))
-            .collect();
-        if !slot_records.iter().any(|r| r.offset == from) {
-            let covering = (first..end).rev().find(|&i| {
-                records[i].offset < from && records[i].offset.saturating_add(widths[i]) > from
-            });
-            hit.extend(covering);
-        }
-        for i in hit {
-            if let Err(at) = records[i].writes.binary_search(&selector) {
-                records[i].writes.insert(at, selector);
+        let first = records.partition_point(|r| (r.slot, r.offset) < (slot, from));
+        let end = records.partition_point(|r| (r.slot, r.offset) < (slot, to));
+        let has_whole_word = first == end
+            && first > 0
+            && records[first - 1].slot == slot
+            && whole_word_writers
+                .get(&(slot, records[first - 1].offset))
+                .is_some_and(|(end, writers)| {
+                    to <= *end && writers.iter().any(|&writer| writer != selector)
+                });
+        let start = first - usize::from(has_whole_word);
+        for record in &mut records[start..end] {
+            if let Err(at) = record.writes.binary_search(&selector) {
+                record.writes.insert(at, selector);
             }
         }
     }
