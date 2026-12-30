@@ -34,6 +34,11 @@ create-release = false
 github-attestations = true
 github-attestations-phase = "host"
 
+# The arm64 Mac archive is built on the same image as the macOS job in ci.yml. The other targets
+# use the runners dist picks.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-26"
+
 [dist.github-action-commits]
 "actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803" # v6
 "actions/download-artifact" = "9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8

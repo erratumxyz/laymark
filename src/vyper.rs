@@ -14,6 +14,7 @@ const SMALL: u64 = 1 << 16;
 
 struct Ins {
     op: u8,
+    pc: u32,
     /// Push value if it fits in 64 bits, else u64::MAX.
     val: u64,
     /// PUSH20 whose immediate starts with 0xffffffff.
@@ -65,6 +66,7 @@ fn disasm(code: &[u8]) -> Vec<Ins> {
             }
             out.push(Ins {
                 op,
+                pc: i as u32,
                 val: if big { u64::MAX } else { v },
                 ff20: n == 20 && imm.len() >= 4 && imm[..4] == [0xff; 4],
             });
@@ -73,6 +75,7 @@ fn disasm(code: &[u8]) -> Vec<Ins> {
         }
         out.push(Ins {
             op,
+            pc: i as u32,
             val: if op == 0x5f { 0 } else { u64::MAX },
             ff20: false,
         });
@@ -405,7 +408,10 @@ pub fn predict(code: &[u8]) -> Vec<(u32, u8, &'static str)> {
             20
         } else if e.is_some_and(|e| e.c1 && !e.nonbool) || (y.one && !y.num) {
             1
-        } else if y.num || DF32.get(s as usize).copied().unwrap_or(0) <= 10 {
+        } else if y.num
+            || (y.word && has_getter.contains(&s))
+            || DF32.get(s as usize).copied().unwrap_or(0) <= 10
+        {
             32
         } else {
             continue;
@@ -482,6 +488,8 @@ struct Sym {
     num: bool,
     /// Stored from a calldata word checked by `shr(1, x)`.
     one: bool,
+    /// Stored directly from a calldata word with no observed width check.
+    word: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -494,10 +502,34 @@ enum V {
     Arith,
 }
 
+/// A conditional branch around a signed check's NOT or around an empty revert. These
+/// continuations stay in the same argument check even though their stack states are merged.
+fn local_guard_continuation(d: &[Ins], jump: usize, target: u64) -> Option<usize> {
+    let after = &d[jump + 1..];
+    let skips = match after {
+        [not, ..] if not.op == 0x19 => 1,
+        [zero, dup_or_zero, revert, ..]
+            if is_push(zero.op)
+                && zero.val == 0
+                && (dup_or_zero.op == 0x80
+                    || (is_push(dup_or_zero.op) && dup_or_zero.val == 0))
+                && revert.op == 0xfd =>
+        {
+            3
+        }
+        _ => return None,
+    };
+    let dest = after.get(skips)?;
+    (dest.op == 0x5b && u64::from(dest.pc) == target).then_some(jump + 1 + skips)
+}
+
 fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
     let mut ev: HashMap<u32, Sym> = HashMap::new();
     let mut clamp: HashMap<usize, u64> = HashMap::new();
+    let mut checked = HashSet::new();
     let mut cd_stores: Vec<(u32, usize)> = Vec::new();
+    let mut calldata_ids = HashMap::new();
+    let mut guard_continuation = None;
     let mut st: Vec<V> = Vec::new();
     let mut mem: Vec<(u64, V)> = Vec::new();
     for (j, ins) in d.iter().enumerate() {
@@ -508,6 +540,9 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
         if op == 0x5b {
             st.clear();
             mem.clear();
+            if guard_continuation.take() != Some(j) {
+                calldata_ids.clear();
+            }
             continue;
         }
         if is_push(op) {
@@ -542,12 +577,14 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
             0x07 | 0x0b => (2, 1),
             0x08 | 0x09 => (3, 1),
             0x32 | 0x3a | 0x41 | 0x43..=0x46 | 0x48 | 0x58 | 0x59 => (0, 1),
-            0x56 => (1, 0),
             0x57 => (2, 0),
             0xf4 => (6, 1),
-            0x00 | 0xf3 | 0xfd | 0xfe | 0xff => {
+            0x00 | 0x56 | 0xf3 | 0xfd | 0xfe | 0xff => {
                 st.clear();
                 mem.clear();
+                if guard_continuation != Some(j + 1) {
+                    calldata_ids.clear();
+                }
                 continue;
             }
             _ => match effect(op) {
@@ -555,6 +592,7 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
                 None => {
                     st.clear();
                     mem.clear();
+                    calldata_ids.clear();
                     continue;
                 }
             },
@@ -592,9 +630,16 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
             }
             0x33 => V::Caller,
             0x35 => match a[0] {
-                V::Const(_) => V::Cdl(j),
+                // Older compilers may load an argument once for its check and again for its store.
+                V::Const(offset) => V::Cdl(*calldata_ids.entry(offset).or_insert(j)),
                 _ => V::Unk,
             },
+            0x57 => {
+                if let V::Const(target) = a[0] {
+                    guard_continuation = local_guard_continuation(d, j, target);
+                }
+                V::Unk
+            }
             0x51 => match a[0] {
                 V::Const(m) => mem
                     .iter()
@@ -634,7 +679,20 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
                 }
                 V::Unk
             }
+            0x0b | 0x1b | 0x1d => {
+                if let V::Cdl(id) = a[1] {
+                    checked.insert(id);
+                }
+                V::Unk
+            }
             0x01..=0x06 | 0x08 | 0x09 | 0x0a | 0x10..=0x13 => {
+                if (0x10..=0x13).contains(&op) {
+                    for arg in &a[..2] {
+                        if let V::Cdl(id) = arg {
+                            checked.insert(*id);
+                        }
+                    }
+                }
                 // `len + const` also rounds a String/Bytes length: no evidence alone.
                 let addc = op == 0x01 && a[..2].iter().any(|x| matches!(x, V::Const(_)));
                 if !addc || false {
@@ -654,6 +712,7 @@ fn sym_evidence(d: &[Ins]) -> HashMap<u32, Sym> {
         match clamp.get(&id) {
             Some(160) => ev.entry(s).or_default().addr = true,
             Some(1) => ev.entry(s).or_default().one = true,
+            None if !checked.contains(&id) => ev.entry(s).or_default().word = true,
             _ => {}
         }
     }
@@ -864,12 +923,14 @@ mod tests {
         let dup = |n: usize| {
             let mut d = vec![Ins {
                 op: 0x60,
+                pc: 0,
                 val: 5,
                 ff20: false,
             }]; // PUSH1 5
             for _ in 0..n {
                 d.push(Ins {
                     op: 0x80,
+                    pc: 0,
                     val: u64::MAX,
                     ff20: false,
                 }); // DUP1

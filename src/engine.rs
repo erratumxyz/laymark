@@ -3,7 +3,7 @@
 //! layout rules (packing, kinds, static reads, whole words, fields, fixed arrays, namespaced
 //! storage) and the Vyper reader.
 
-use crate::{arrays, fields, ns_table, vyper};
+use crate::{arrays, fields, ns_table, storage::StorageDialect, vyper};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::deadline::Budget;
@@ -1409,12 +1409,27 @@ fn recover_vars(code: &[u8]) -> Vec<Variable> {
             vp.retain(|p| p.0 != 0);
             vp.push((0, 32, "scalar"));
         }
+        if vp.is_empty() {
+            return Vec::new();
+        }
+        let info =
+            contract_info(ContractInfoArgs::new(code).with_storage_dialect(StorageDialect::Vyper));
+        let _ = crate::take_halved();
+        let mut by_slot: HashMap<u32, Vec<&StorageRecord>> = HashMap::new();
+        for r in info.storage.iter().flatten() {
+            if let Some(slot) = slot_small(&r.slot) {
+                by_slot.entry(slot).or_default().push(r);
+            }
+        }
         return vp
-            .iter()
+            .into_iter()
             .map(|(slot, w, kind)| {
                 let mut s = [0u8; 32];
                 s[28..].copy_from_slice(&slot.to_be_bytes());
-                variable(&s, 0, *w, kind, &[], &[])
+                // Vyper stores each variable at offset zero, including mapping roots.
+                let records = by_slot.get(&slot).into_iter().flatten().copied();
+                let (reads, writes) = union_selectors(records, Vec::new(), Vec::new());
+                variable(&s, 0, w, kind, &reads, &writes)
             })
             .collect();
     }

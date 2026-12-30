@@ -10,7 +10,7 @@ use crate::{
     proxy::contract_proxy,
     selectors::function_selectors,
     state_mutability::function_state_mutability,
-    storage::contract_storage,
+    storage::{StorageDialect, contract_storage},
 };
 
 /// Describes where a selector is dispatched in the runtime bytecode.
@@ -123,7 +123,7 @@ pub struct ContractInfoArgs<'a> {
     need_selectors: bool,
     need_arguments: bool,
     need_state_mutability: bool,
-    need_storage: bool,
+    storage_dialect: Option<StorageDialect>,
     need_disassemble: bool,
     need_basic_blocks: bool,
     need_control_flow_graph: bool,
@@ -166,10 +166,14 @@ impl<'a> ContractInfoArgs<'a> {
     }
 
     /// Enables extraction of persistent and transient storage layouts
-    pub fn with_storage(mut self) -> Self {
+    pub fn with_storage(self) -> Self {
+        self.with_storage_dialect(StorageDialect::Solidity)
+    }
+
+    pub(crate) fn with_storage_dialect(mut self, dialect: StorageDialect) -> Self {
         self.need_selectors = true;
         self.need_arguments = true;
-        self.need_storage = true;
+        self.storage_dialect = Some(dialect);
         self
     }
 
@@ -298,13 +302,20 @@ pub fn contract_info(args: ContractInfoArgs) -> Contract {
 
     crate::deadline::set_local(None);
     //TODO: filter fns by state_mutability if available
-    let storage_analysis = args.need_storage.then(|| {
+    let storage_analysis = args.storage_dialect.map(|dialect| {
         let fns = functions
             .as_ref()
             .expect("enabled on with_storage()")
             .iter()
             .map(|f| (f.selector, f.bytecode_offset, f.arguments.as_ref().unwrap()));
-        contract_storage(args.code, fns, GAS_LIMIT)
+        // Vyper's layout comes from a separate pass. Bound the body scan used to attach its
+        // selectors so a loop in one function cannot spend the whole analysis budget.
+        const VYPER_ACCESS_GAS: u32 = 240_000;
+        let storage_gas = match dialect {
+            StorageDialect::Solidity => GAS_LIMIT,
+            StorageDialect::Vyper => VYPER_ACCESS_GAS,
+        };
+        contract_storage(args.code, fns, storage_gas, dialect)
     });
     let (storage, transient_storage) = storage_analysis.map_or((None, None), |layouts| {
         (Some(layouts.storage), Some(layouts.transient_storage))
