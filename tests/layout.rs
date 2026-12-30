@@ -358,3 +358,102 @@ fn huge_keccak_preimage_is_rejected() {
     let _ = recover(&code);
     assert!(t.elapsed() < Duration::from_secs(2));
 }
+
+/// The readers and writers of the variable at `slot` and `offset`.
+fn selectors(path: &str, n: u64, offset: u8) -> (Vec<String>, Vec<String>) {
+    let layout = recover_with(&code(path), &Options::new().with_steps(100_000_000)).unwrap();
+    let want = slot(n);
+    let v = layout
+        .variables
+        .into_iter()
+        .find(|v| v.slot == want && v.offset == offset)
+        .unwrap_or_else(|| panic!("{path}: nothing at slot {n} offset {offset}"));
+    (v.readers, v.writers)
+}
+
+/// `label = v` writes the slot through the string's length word.
+#[test]
+fn a_string_keeps_the_writer_of_its_length_word() {
+    let (_, writers) = selectors("tests/fixtures/access.hex", 0, 0);
+    assert_eq!(writers, ["0xbf530969"]); // setLabel
+}
+
+/// `last = total` reads `total`, though the loaded word goes straight back to storage.
+#[test]
+fn a_value_read_to_be_stored_keeps_its_reader() {
+    let (readers, _) = selectors("tests/fixtures/access.hex", 2, 0);
+    assert_eq!(readers, ["0x1003e2d2", "0xe4d06d82"]); // add, keep
+}
+
+/// The code names only `tiers[0]` and `tiers[i]`; each element is part of the same variable.
+#[test]
+fn every_element_of_a_fixed_array_gets_its_selectors() {
+    for n in 4..7 {
+        let (readers, writers) = selectors("tests/fixtures/access.hex", n, 0);
+        assert_eq!(readers, ["0x1fd4d70b"], "slot {n}"); // firstTier
+        assert_eq!(writers, ["0xa34e5990"], "slot {n}"); // setTier
+    }
+}
+
+/// In an array of one-slot structs the elements share selectors member by member.
+#[test]
+fn an_array_of_packed_structs_keeps_its_members_apart() {
+    for n in 0..4 {
+        let (_, writers) = selectors("tests/fixtures/pairs.hex", n, 0);
+        assert_eq!(writers, ["0x3c0af7b6"], "slot {n}"); // setA
+        let (readers, writers) = selectors("tests/fixtures/pairs.hex", n, 16);
+        assert_eq!(writers, ["0x47bf9b59"], "slot {n}"); // setB
+        assert_eq!(readers, ["0x53ed5fb6"], "slot {n}"); // getB, not getA
+    }
+}
+
+/// `owners[id].gone = true` writes a byte in the middle of a mapped struct's second word.
+#[test]
+fn a_write_to_a_mapped_struct_field_is_a_write_to_the_mapping() {
+    let (_, writers) = selectors("tests/fixtures/packed_writes.hex", 0, 0);
+    assert_eq!(writers, ["0x42966c68", "0xa0712d68"]); // burn, mint
+}
+
+/// Setting a field loads the word, replaces some bytes and stores it: that writes the field, it
+/// does not read the others. Two fields set by one store are both written.
+#[test]
+fn a_packed_write_is_credited_to_the_bytes_it_replaces() {
+    let (readers, _) = selectors("tests/fixtures/packed_writes.hex", 0, 0);
+    assert_eq!(readers, ["0x9507d39a"]); // get, not mint
+    for offset in [0, 1] {
+        let (_, writers) = selectors("tests/fixtures/packed_writes.hex", 3, offset);
+        assert_eq!(writers, ["0x35f2e0a7"], "offset {offset}"); // both
+    }
+}
+
+#[test]
+fn a_write_to_an_unrecovered_packed_field_does_not_write_its_neighbor() {
+    let (readers, writers) = selectors("tests/fixtures/packed_missing.hex", 0, 0);
+    assert_eq!(readers, ["0x3df4ddf4"]); // first
+    assert!(
+        writers.is_empty(),
+        "touch only writes the upper field: {writers:?}"
+    );
+}
+
+#[test]
+fn clearing_interior_bits_keeps_the_wider_words_writer() {
+    for path in [
+        "tests/fixtures/packed_word_clear.hex",
+        "tests/fixtures/packed_word_clear_ir.hex",
+    ] {
+        let (_, writers) = selectors(path, 0, 0);
+        assert_eq!(writers, ["0x02329a29", "0x52efea6e", "0xfc5c670c"]); // pause, clear, setAll
+    }
+    let (_, writers) = selectors("tests/fixtures/packed_word_mid.hex", 0, 0);
+    assert_eq!(writers, ["0x17d34c54", "0x3927f6af", "0x5b4b73a9"]); // setMid, setFlag, setData
+}
+
+/// Built with the IR pipeline, `n += 1` reads `n` and writes it back from one load: the load is
+/// still a read.
+#[test]
+fn a_counter_in_a_packed_word_keeps_its_reader() {
+    let (readers, writers) = selectors("tests/fixtures/packed_rmw.hex", 0, 0);
+    assert_eq!(readers, ["0x371303c0", "0x68110b2f"]); // inc, bump
+    assert_eq!(writers, ["0x24b8ba5f", "0x371303c0"]); // set, inc
+}

@@ -65,6 +65,8 @@ enum Label {
     Loaded(Rc<RefCell<StorageElement>>),
     IsZero(Rc<RefCell<StorageElement>>),
     Keccak(u32, SlotExpr),
+    /// A loaded word with some of its bytes replaced, on its way back to storage.
+    Rewritten(Rc<RefCell<StorageElement>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,6 +228,13 @@ impl StorageType {
         )
     }
 
+    fn is_container(&self) -> bool {
+        matches!(
+            self,
+            StorageType::Map(..) | StorageType::Base(DynSolType::Array(_))
+        )
+    }
+
     fn requires_zero_offset(&self) -> bool {
         match self {
             StorageType::Map(_, _) => true,
@@ -261,8 +270,16 @@ struct StorageElement {
     stype: StorageType,
     rshift: u8, // in bytes
     is_write: bool,
+    whole_word_write: bool,
     last_and: Option<U256>,
     last_or2: Option<Element<Label>>,
+    /// The mask of the bytes kept from this load when a field of its word is written. A mask of
+    /// low ones also just reads a field, so one with a hole in it is taken first.
+    kept: Option<U256>,
+    /// A second mask on the same load took a field out of the word, so the load is a read as well.
+    extracted: bool,
+    /// Says what the variable looks like, not who reads or writes it: that is in `Storage::packed`.
+    quiet: bool,
 }
 impl std::fmt::Debug for StorageElement {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -458,14 +475,29 @@ fn looks_like_opaque_bitfield_slot(entries: &[(Selector, StorageElement)]) -> bo
 #[derive(Default)]
 struct Storage {
     loaded: SlotHashMap,
+    /// Loads whose value went on into a store. They say nothing about the variable's type, but
+    /// the function did read it.
+    copied: Vec<Rc<RefCell<StorageElement>>>,
+    /// Bytes `[from, to)` of a slot replaced by a packed write.
+    packed: Vec<(StorageDomain, Slot, u8, u8)>,
 }
 impl Storage {
-    fn remove(&mut self, val: &Rc<RefCell<StorageElement>>) {
+    /// Takes the loads behind a stored value out of the type analysis, noting those that are
+    /// reads all the same.
+    fn remove(&mut self, val: &Rc<RefCell<StorageElement>>, written_back: bool) {
         let key = {
             let val = val.borrow();
             (val.domain, val.slot_key.clone())
         };
-        self.loaded.get_mut(&key).unwrap().retain(|x| x != val);
+        self.loaded.get_mut(&key).unwrap().retain(|x| {
+            if x != val {
+                return true;
+            }
+            if !x.borrow().is_write && !(written_back && Rc::ptr_eq(x, val)) {
+                self.copied.push(x.clone());
+            }
+            false
+        });
     }
 
     fn store(
@@ -474,10 +506,11 @@ impl Storage {
         slot: Element<Label>,
         rshift: u8,
         vtype: DynSolType,
-    ) {
+    ) -> Rc<RefCell<StorageElement>> {
         let x = self.get(domain, slot, true);
         x.borrow_mut().stype.set_type(vtype);
         x.borrow_mut().rshift = rshift;
+        x
     }
 
     fn load(&mut self, domain: StorageDomain, slot: Element<Label>) -> Rc<RefCell<StorageElement>> {
@@ -490,10 +523,7 @@ impl Storage {
         slot: Element<Label>,
         is_write: bool,
     ) -> Rc<RefCell<StorageElement>> {
-        let slot_expr = match slot.label {
-            Some(Label::Keccak(_, expr)) => expr,
-            _ => SlotExpr::Plain(slot.data),
-        };
+        let slot_expr = slot_expr_of(&slot);
         let (slot_key, canonical_slot, stype) = normalize_slot_expr(&slot_expr);
 
         let v = Rc::new(RefCell::new(StorageElement {
@@ -504,14 +534,90 @@ impl Storage {
             stype,
             rshift: 0,
             is_write,
+            whole_word_write: false,
             last_and: None,
             last_or2: None,
+            kept: None,
+            extracted: false,
+            quiet: false,
         }));
         self.loaded
             .entry((domain, slot_key))
             .or_default()
             .push(v.clone());
         v
+    }
+}
+
+/// The bytes a mask clears, one bit per byte from the low end. None unless it clears whole bytes
+/// and keeps whole bytes, at least one of each.
+fn cleared_bytes(mask: U256) -> Option<u32> {
+    let mut cleared = 0u32;
+    for (i, byte) in mask.to_le_bytes::<32>().into_iter().enumerate() {
+        match byte {
+            0x00 => cleared |= 1 << i,
+            0xff => {}
+            _ => return None,
+        }
+    }
+    (cleared != 0 && cleared != u32::MAX).then_some(cleared)
+}
+
+/// (from, to) of each run of set bits.
+fn byte_runs(bits: u32) -> impl Iterator<Item = (u8, u8)> {
+    let mut rest = u64::from(bits);
+    std::iter::from_fn(move || {
+        if rest == 0 {
+            return None;
+        }
+        let from = rest.trailing_zeros();
+        let to = from + (rest >> from).trailing_ones();
+        rest &= !((1u64 << to) - 1);
+        Some((from as u8, to as u8))
+    })
+}
+
+fn is_low_ones(mask: U256) -> bool {
+    (mask & mask.wrapping_add(VAL_1)).is_zero()
+}
+
+/// Notes a mask applied to a load, for `StorageElement::kept` and `StorageElement::extracted`.
+fn keep(load: &mut StorageElement, mask: U256) {
+    if cleared_bytes(mask).is_none() {
+        return;
+    }
+    match load.kept {
+        // A second field cleared from a word already being rebuilt.
+        Some(kept) if load.last_or2.is_some() => load.kept = Some(kept & mask),
+        Some(kept) => {
+            // One mask alone keeps the bytes around a written field. Low ones beside another
+            // mask read a field.
+            load.extracted |= kept != mask && (is_low_ones(kept) || is_low_ones(mask));
+            if !is_low_ones(mask) || is_low_ones(kept) {
+                load.kept = Some(mask);
+            }
+        }
+        None => load.kept = Some(mask),
+    }
+}
+
+/// The load a value rebuilds a word from, if it can be one, and how well it fits: a mask with a
+/// hole in it beats one of low ones, which may only have read a field.
+fn rebuild_rank(value: &Element<Label>) -> Option<(Rc<RefCell<StorageElement>>, u8)> {
+    let Some(Label::Loaded(sl) | Label::Rewritten(sl)) = &value.label else {
+        return None;
+    };
+    let load = sl.borrow();
+    let mask = load.kept?;
+    cleared_bytes(mask)?;
+    let rank = if is_low_ones(mask) { 1 } else { 2 };
+    (load.rshift == 0).then(|| (sl.clone(), rank))
+}
+
+fn slot_expr_of(slot: &Element<Label>) -> SlotExpr {
+    match &slot.label {
+        Some(Label::Keccak(_, expr)) => expr.clone(),
+        _ => SlotExpr::Plain(slot.data),
     }
 }
 
@@ -719,6 +825,37 @@ fn analyze(
             vm.stack.peek_mut()?.label = Some(Label::Loaded(sl));
         }
 
+        // A field or'd into a word cleared for it, when the analysis knows nothing about the field.
+        StepResult {
+            op: op::OR,
+            args: [a, b, ..],
+            ..
+        } if rebuild_rank(&a).is_some() || rebuild_rank(&b).is_some() => {
+            let (a, b) = (rebuild_rank(&a), rebuild_rank(&b));
+            let best = match (a, b) {
+                (Some(a), Some(b)) => Some(if b.1 > a.1 { b } else { a }),
+                (a, b) => a.or(b),
+            };
+            if let Some((sl, _)) = best {
+                vm.stack.peek_mut()?.label = Some(Label::Rewritten(sl));
+            }
+        }
+
+        // A second field cleared from a word already being rebuilt.
+        StepResult {
+            op: op::AND,
+            args:
+                match_first_two!(elabel!(Label::Rewritten(sl)), ot @ Element{label: Some(Label::Constant), ..} ),
+            ..
+        } => {
+            let mask: U256 = ot.into();
+            if cleared_bytes(mask).is_some() {
+                let mut load = sl.borrow_mut();
+                load.kept = load.kept.map(|kept| kept & mask);
+            }
+            vm.stack.peek_mut()?.label = Some(Label::Rewritten(sl));
+        }
+
         StepResult {
             op: op::AND,
             args: match_first_two!(elabel!(label @ Label::Typed(_)), _),
@@ -735,6 +872,7 @@ fn analyze(
         } => {
             let mask: U256 = ot.into();
             sl.borrow_mut().last_and = Some(mask);
+            keep(&mut sl.borrow_mut(), mask);
 
             if let Some(t) = and_mask_to_type(mask) {
                 sl.borrow_mut().stype.set_type(t);
@@ -756,13 +894,53 @@ fn analyze(
                 StorageDomain::Transient
             };
 
+            // A packed field is written in place: its slot is loaded, the field's bytes are
+            // cleared, the new value is or'd in and the word is stored back. The store is then a
+            // write of the cleared bytes, and the load is not a read of anything.
+            let (target, canonical_slot, target_type) = normalize_slot_expr(&slot_expr_of(&slot));
+            let load = rebuild_rank(&value).map(|(sl, _)| sl).filter(|sl| {
+                let load = sl.borrow();
+                load.domain == domain && load.slot_key == target
+            });
+            let packed = load.is_some() && canonical_slot.is_some();
+            if let (Some(load), Some(to_slot)) = (&load, canonical_slot) {
+                let cleared = load.borrow().kept.and_then(cleared_bytes).unwrap_or(0);
+                if target_type.is_container() && cleared != 0 {
+                    // A write to an element belongs to the container at offset zero.
+                    st.packed.push((domain, to_slot, 0, 1));
+                } else {
+                    for (from, to) in byte_runs(cleared) {
+                        st.packed.push((domain, to_slot, from, to));
+                    }
+                }
+                // With a value the analysis knows nothing about, the load stays for what its
+                // masks say about the variable.
+                if matches!(value.label, Some(Label::Rewritten(_))) {
+                    load.borrow_mut().quiet = true;
+                }
+            }
+
             if let Some(Label::Loaded(ref sl)) = value.label
                 && sl.borrow().domain == domain
             {
-                st.remove(sl);
+                let written_back = {
+                    let load = sl.borrow();
+                    let in_place = load.last_and.is_some()
+                        && load.last_or2.is_some()
+                        && load.slot_key == target;
+                    !load.extracted && (packed || in_place)
+                };
+                st.remove(sl, written_back);
             }
 
-            match value.label {
+            let whole_word_write = !packed
+                && matches!(
+                    value.label,
+                    Some(Label::Typed(
+                        DynSolType::Uint(256) | DynSolType::Int(256) | DynSolType::FixedBytes(32)
+                    ))
+                );
+            let written = match value.label {
                 Some(Label::Typed(t)) => st.store(domain, slot, 0, t),
                 Some(Label::Loaded(sl)) => {
                     let sbr = sl.borrow();
@@ -784,16 +962,19 @@ fn analyze(
                                     }
                                 }
                             };
-                            st.store(domain, slot, (tv / 8) as u8, dt);
+                            st.store(domain, slot, (tv / 8) as u8, dt)
                         } else {
-                            st.store(domain, slot, 0, sbr.stype.get_internal_type());
+                            st.store(domain, slot, 0, sbr.stype.get_internal_type())
                         }
                     } else {
-                        st.store(domain, slot, 0, sbr.stype.get_internal_type());
+                        st.store(domain, slot, 0, sbr.stype.get_internal_type())
                     }
                 }
                 _ => st.store(domain, slot, 0, DynSolType::Uint(256)),
-            }
+            };
+            let mut written = written.borrow_mut();
+            written.quiet = packed;
+            written.whole_word_write = whole_word_write;
         }
 
         StepResult {
@@ -1014,7 +1195,7 @@ fn analyze_one_function(
     arguments: &[DynSolType],
     is_fallback: bool,
     gas_limit: u32,
-) -> SlotHashMap {
+) -> Storage {
     let calldata = CallDataImpl::<Label>::new(selector, arguments);
     let mut vm = Vm::new(code, &calldata);
 
@@ -1025,7 +1206,7 @@ fn analyze_one_function(
         if let Some(g) = execute_until_function_start(&mut vm, gas_limit) {
             gas_used += g;
         } else {
-            return st.loaded;
+            return st;
         }
     }
 
@@ -1034,7 +1215,17 @@ fn analyze_one_function(
         gas_used += analyze_rec(vm, &mut st, gas_limit - gas_used, 0);
     }
 
-    st.loaded
+    // A mapping or dynamic array slot holds no packed fields: an access at an offset is one to a
+    // field of a value it holds, so it is an access to the variable.
+    for e in st.loaded.values().flatten().chain(&st.copied) {
+        let mut e = e.borrow_mut();
+        if e.stype.is_container() {
+            e.rshift = 0;
+        }
+    }
+
+    st.loaded = st
+        .loaded
         .into_iter()
         .map(|(k, v)| {
             // Filter out impossible packed entries: full-slot/container types cannot start mid-slot.
@@ -1045,33 +1236,44 @@ fn analyze_one_function(
                     !(br.rshift > 0 && br.stype.requires_zero_offset())
                 })
                 .collect();
-            let string_like_elements: Vec<_> = v
-                .iter()
-                .filter(|e| e.borrow().stype.is_string_like())
-                .cloned()
-                .collect();
-            let map_elements: Vec<_> = v
-                .clone()
-                .into_iter()
-                .filter(|e| {
-                    let br = e.borrow();
-                    if let StorageType::Map(_, _) = br.stype {
-                        br.rshift == 0
-                    } else {
-                        false
-                    }
-                })
-                .collect();
-            (
-                k,
-                if !string_like_elements.is_empty() {
-                    string_like_elements
-                } else if !map_elements.is_empty() {
-                    map_elements
+            (k, unify_container_slot(v))
+        })
+        .collect();
+    st
+}
+
+/// A slot seen as a string or a mapping is that one variable. Accesses to it typed otherwise (a
+/// length word written as an integer, say) take its type, so their selectors are kept.
+fn unify_container_slot(v: Vec<Rc<RefCell<StorageElement>>>) -> Vec<Rc<RefCell<StorageElement>>> {
+    let is_root_map = |e: &StorageElement| e.rshift == 0 && matches!(e.stype, StorageType::Map(..));
+    let string = v
+        .iter()
+        .map(|e| e.borrow())
+        .find(|e| e.stype.is_string_like())
+        .map(|e| e.stype.clone());
+    let is_string = string.is_some();
+    let Some(container) = string.or_else(|| {
+        v.iter()
+            .map(|e| e.borrow())
+            .find(|e| is_root_map(e))
+            .map(|e| e.stype.clone())
+    }) else {
+        return v;
+    };
+    v.into_iter()
+        .filter(|e| e.borrow().rshift == 0)
+        .inspect(|e| {
+            let same_family = {
+                let e = e.borrow();
+                if is_string {
+                    e.stype.is_string_like()
                 } else {
-                    v
-                },
-            )
+                    is_root_map(&e)
+                }
+            };
+            if !same_family {
+                e.borrow_mut().stype = container.clone();
+            }
         })
         .collect()
 }
@@ -1082,15 +1284,47 @@ type SlotRecords = BTreeMap<(Slot, u8), Vec<(Selector, StorageElement)>>;
 struct DomainSlotRecords {
     persistent: SlotRecords,
     transient: SlotRecords,
+    persistent_copied: CopiedReads,
+    transient_copied: CopiedReads,
+    persistent_packed: PackedWrites,
+    transient_packed: PackedWrites,
 }
+
+/// Readers of values that went on into a store, by slot and offset.
+type CopiedReads = BTreeMap<(Slot, u8), BTreeSet<Selector>>;
+type WholeWordWrites = BTreeMap<(Slot, u8), (u8, BTreeSet<Selector>)>;
+
+/// Writers of bytes `[from, to)` of a slot, from packed writes.
+type PackedWrites = Vec<(Slot, u8, u8, Selector)>;
 
 pub(crate) struct StorageLayouts {
     pub storage: Vec<StorageRecord>,
     pub transient_storage: Vec<StorageRecord>,
 }
 
-fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, loaded: SlotHashMap) {
-    for elements in loaded.into_values() {
+fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, st: Storage) {
+    for (domain, slot, from, to) in st.packed {
+        let packed = match domain {
+            StorageDomain::Persistent => &mut records.persistent_packed,
+            StorageDomain::Transient => &mut records.transient_packed,
+        };
+        packed.push((slot, from, to, selector));
+    }
+    for element in st.copied {
+        let value = element.borrow();
+        let Some(slot) = value.slot else {
+            continue;
+        };
+        let copied = match value.domain {
+            StorageDomain::Persistent => &mut records.persistent_copied,
+            StorageDomain::Transient => &mut records.transient_copied,
+        };
+        copied
+            .entry((slot, value.rshift))
+            .or_default()
+            .insert(selector);
+    }
+    for elements in st.loaded.into_values() {
         for element in elements {
             let value = element.borrow();
             let Some(slot) = value.slot else {
@@ -1110,6 +1344,8 @@ fn collect_slot_records(records: &mut DomainSlotRecords, selector: Selector, loa
 
 fn finalize_slot_records(
     slot_records: SlotRecords,
+    copied: CopiedReads,
+    packed: PackedWrites,
     fallback_selector: Selector,
 ) -> Vec<StorageRecord> {
     let mut normalized_slot_records = BTreeMap::new();
@@ -1146,16 +1382,21 @@ fn finalize_slot_records(
     }
 
     let mut records = Vec::with_capacity(normalized_slot_records.len());
+    let mut whole_word_writers = BTreeMap::new();
     for ((slot, offset), entries) in normalized_slot_records {
         let mut reads = BTreeSet::new();
         let mut writes = BTreeSet::new();
+        let mut whole_writes = BTreeSet::new();
         let mut best_type = StorageType::Base(DynSolType::Uint(256));
         let mut best_score = best_type.get_score();
 
         for (selector, element) in entries {
-            if selector != fallback_selector {
+            if selector != fallback_selector && (!element.quiet || element.extracted) {
                 if element.is_write {
                     writes.insert(selector);
+                    if element.whole_word_write {
+                        whole_writes.insert(selector);
+                    }
                 } else {
                     reads.insert(selector);
                 }
@@ -1168,6 +1409,21 @@ fn finalize_slot_records(
             }
         }
 
+        // Only for variables the type analysis found: a copied load does not make one.
+        if let Some(selectors) = copied.get(&(slot, offset)) {
+            reads.extend(selectors.iter().filter(|&&s| s != fallback_selector));
+        }
+
+        if !whole_writes.is_empty() {
+            let width = match best_type {
+                StorageType::Base(DynSolType::Uint(bits) | DynSolType::Int(bits)) => {
+                    (bits / 8) as u8
+                }
+                StorageType::Base(DynSolType::FixedBytes(bytes)) => bytes as u8,
+                _ => 0,
+            };
+            whole_word_writers.insert((slot, offset), (offset.saturating_add(width), whole_writes));
+        }
         records.push(StorageRecord {
             slot,
             offset,
@@ -1177,7 +1433,39 @@ fn finalize_slot_records(
         });
     }
 
+    credit_packed_writes(&mut records, packed, &whole_word_writers, fallback_selector);
     records
+}
+
+/// Credits variables starting in the written range. An interior write without a starting
+/// variable belongs to a wider field only when another selector stores a typed whole word there.
+fn credit_packed_writes(
+    records: &mut [StorageRecord],
+    packed: PackedWrites,
+    whole_word_writers: &WholeWordWrites,
+    fallback_selector: Selector,
+) {
+    for (slot, from, to, selector) in packed {
+        if selector == fallback_selector {
+            continue;
+        }
+        let first = records.partition_point(|r| (r.slot, r.offset) < (slot, from));
+        let end = records.partition_point(|r| (r.slot, r.offset) < (slot, to));
+        let has_whole_word = first == end
+            && first > 0
+            && records[first - 1].slot == slot
+            && whole_word_writers
+                .get(&(slot, records[first - 1].offset))
+                .is_some_and(|(end, writers)| {
+                    to <= *end && writers.iter().any(|&writer| writer != selector)
+                });
+        let start = first - usize::from(has_whole_word);
+        for record in &mut records[start..end] {
+            if let Err(at) = record.writes.binary_search(&selector) {
+                record.writes.insert(at, selector);
+            }
+        }
+    }
 }
 
 pub(crate) fn contract_storage<I, D>(code: &[u8], functions: I, gas_limit: u32) -> StorageLayouts
@@ -1209,9 +1497,8 @@ where
             let share = (g - now) / ((nfun - idx) as u64);
             crate::deadline::set_local(Some(now.saturating_add(share.saturating_mul(2))));
         }
-        let loaded =
-            analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);
-        collect_slot_records(&mut slot_records, selector, loaded);
+        let st = analyze_one_function(code, selector, arguments.as_ref(), false, real_gas_limit);
+        collect_slot_records(&mut slot_records, selector, st);
     }
 
     crate::deadline::set_local(None);
@@ -1219,7 +1506,17 @@ where
     collect_slot_records(&mut slot_records, fallback_selector, fallback);
 
     StorageLayouts {
-        storage: finalize_slot_records(slot_records.persistent, fallback_selector),
-        transient_storage: finalize_slot_records(slot_records.transient, fallback_selector),
+        storage: finalize_slot_records(
+            slot_records.persistent,
+            slot_records.persistent_copied,
+            slot_records.persistent_packed,
+            fallback_selector,
+        ),
+        transient_storage: finalize_slot_records(
+            slot_records.transient,
+            slot_records.transient_copied,
+            slot_records.transient_packed,
+            fallback_selector,
+        ),
     }
 }
