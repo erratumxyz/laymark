@@ -73,6 +73,16 @@ fn vyper_layout() {
     }
 }
 
+#[test]
+fn vyper_unclamped_calldata_word_identifies_a_scalar() {
+    let vars = recover(&code("tests/fixtures/vyper_word.hex"))
+        .unwrap()
+        .variables;
+    assert_eq!(keys(&vars), [(slot(1), 0, 32, Kind::Scalar)]);
+    assert_eq!(vars[0].readers, ["0x3acddfc1"]);
+    assert_eq!(vars[0].writers, ["0xf7073ba3"]);
+}
+
 /// What the compiler's own layout says for `vyper_old.vy` / `vyper_0_2_16.vy`: a reentrancy lock in
 /// slot 0, then owner, paused, total, two maps; `fixed` is `uint256[3]`, and `arr` (0.3.x only)
 /// is a `DynArray[uint256, 10]` taking eleven slots.
@@ -456,6 +466,28 @@ fn a_counter_in_a_packed_word_keeps_its_reader() {
     let (readers, writers) = selectors("tests/fixtures/packed_rmw.hex", 0, 0);
     assert_eq!(readers, ["0x371303c0", "0x68110b2f"]); // inc, bump
     assert_eq!(writers, ["0x24b8ba5f", "0x371303c0"]); // set, inc
+}
+
+/// Vyper can check a calldata word and then load it again for the store.
+#[test]
+fn vyper_legacy_clamps_keep_narrow_storage_from_widening() {
+    for path in [
+        "tests/fixtures/vyper_legacy_clamps_0.2.12.hex",
+        "tests/fixtures/vyper_legacy_clamps_0.2.15.hex",
+    ] {
+        let layout = recover_with(&code(path), &Options::new().with_steps(100_000_000)).unwrap();
+        let signed = layout.variables.iter().find(|v| v.slot == slot(12));
+        assert!(signed.is_none_or(|v| v.width == 16), "{path}: {signed:?}");
+        for (n, width) in [(0, 32), (13, 32), (14, 32), (15, 1), (16, 20)] {
+            assert!(
+                layout
+                    .variables
+                    .iter()
+                    .any(|v| v.slot == slot(n) && v.width == width),
+                "{path}: expected width {width} at slot {n}"
+            );
+        }
+    }
 }
 
 #[test]
