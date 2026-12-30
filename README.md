@@ -107,7 +107,7 @@ Time is the median per contract, relative to laymark. Gigahorse's comes from an 
 
 laymark also lists the functions that read and write each variable, scored by how far each list overlaps the labelled one. On the 1,490 contracts above that overlap is 93.1 for 0.1.8 and 88.7 for 0.1.7, and evmole.com's run of 28 December scores 96.3. The median on them, none a Vyper contract, is 17 ms at the 40 ms budget, against 9 ms for the evmole library 0.10.2 (the table above ran 0.10.1).
 
-On 600 contracts outside the benchmark (200 Vyper, releases 0.3.10 to 0.4.3, and 400 Solidity across 31 chains, testnets included), with no time budget, overlap is 89.25 for 0.1.8 on the 590 contracts where it can be scored and 81.84 for the evmole library 0.10.2 on its 553; on the 551 they share, laymark's lead is 7.32 points (95% CI 5.96, 8.62). The Vyper lists raise laymark's median there from 15.56 to 44.44 ms, and on the Vyper contracts from 0.24 to 9.07 ms. The library is faster overall (a median of 21.11 ms against 44.44) and on Solidity (19.17 against 92.94 ms), and laymark is faster on Vyper (9.07 against 39.64 ms). The figures and the known limits are in [benchmark/REPORT.md](benchmark/REPORT.md).
+On 600 contracts outside the benchmark (200 Vyper, 400 Solidity), with no time budget, laymark's overlap leads the evmole library's by 7.32 points (95% CI 5.96, 8.62) on the 551 contracts where both can be scored. The library is faster overall (a median of 21 ms against 44) and on Solidity; laymark is faster on Vyper. The figures and the known limits are in [benchmark/REPORT.md](benchmark/REPORT.md).
 
 ## Licence
 
