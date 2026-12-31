@@ -3,8 +3,13 @@
 //! layout rules (packing, kinds, static reads, whole words, fields, fixed arrays, namespaced
 //! storage) and the Vyper reader.
 
+use crate::evm::{
+    code_iterator::{CodeOp, iterate_code},
+    op,
+};
 use crate::{arrays, fields, ns_table, storage::StorageDialect, vyper};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Bound;
 
 use crate::deadline::Budget;
 use crate::{ContractInfoArgs, Kind, Selector, StorageRecord, Variable, contract_info};
@@ -166,7 +171,7 @@ fn build_preds(records: &[StorageRecord]) -> Vec<Pred> {
 }
 
 /// Within one slot, a scalar cannot run into the next scalar's offset: truncate its width.
-/// Then an interior hole between two scalars is one unseen variable of the hole's size.
+/// A whole-word `uint256` beside a field at a higher offset is dropped instead.
 fn fix_packing(preds: &mut Vec<Pred>) {
     let mut offs: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     for p in preds.iter() {
@@ -178,6 +183,15 @@ fn fix_packing(preds: &mut Vec<Pred>) {
         v.sort_unstable();
         v.dedup();
     }
+    // A uint256 fills its slot, so it cannot share it with a field at a higher offset. Such a
+    // record is the word the compiler loads to rewrite that field (load, mask, or, store).
+    preds.retain(|p| {
+        !(p.kind == "scalar"
+            && p.offset == 0
+            && p.width == 32
+            && p.t.starts_with("uint256")
+            && offs[&p.slot].last() > Some(&0))
+    });
     for p in preds.iter_mut() {
         if p.kind != "scalar" {
             continue;
@@ -188,35 +202,93 @@ fn fix_packing(preds: &mut Vec<Pred>) {
             p.width = *next - p.offset;
         }
     }
-    let mut holes = Vec::new();
-    for slot in offs.keys() {
-        let mut sc: Vec<(u8, u8)> = preds
+}
+
+/// Small slots of `wanted` whose string length decode the legacy code before 0.8 holds. solc
+/// computes it inline, as `(word & (0x100 * iszero(word & 1) - 1)) / 2`, either where the slot is
+/// pushed or at the start of the shared copy routine the code then jumps to with the slot on the
+/// stack. `None` when the budget ran out during the scan.
+fn inline_string_slots(code: &[u8], wanted: &HashSet<u32>) -> Option<HashSet<u32>> {
+    /// Instructions read after the push, and from the routine's first instruction.
+    const REACH: usize = 40;
+    /// Instructions scanned whatever the budget says, one per byte of the largest deployed
+    /// contract (EIP-170): the scan runs after the analysis, which may have used it all.
+    const ALWAYS: usize = 24_576;
+    let ops: Vec<(usize, op::OpCode, u32)> = iterate_code(code, 0, None)
+        .map(|(pc, CodeOp { op, arg, .. })| {
+            let value = match arg.len() {
+                1..=4 => arg.iter().fold(0, |a, b| (a << 8) | u32::from(*b)),
+                _ => u32::MAX,
+            };
+            (pc, op, value)
+        })
+        .collect();
+    let from = |i: usize| &ops[i.min(ops.len())..(i + REACH).min(ops.len())];
+    let scale = |o: &(usize, op::OpCode, u32)| o.1 == op::PUSH2 && o.2 == 0x100;
+    // `ISZERO PUSH2 0x100 MUL`, or with the factor pushed first: `PUSH2 0x100 .. ISZERO MUL`.
+    let decodes = |w: &[(usize, op::OpCode, u32)]| {
+        (0..w.len()).any(|j| {
+            w[j].1 == op::ISZERO
+                && (w.get(j + 1).is_some_and(scale) && w.get(j + 2).is_some_and(|o| o.1 == op::MUL)
+                    || w.get(j + 1).is_some_and(|o| o.1 == op::MUL)
+                        && w[j.saturating_sub(4)..j].iter().any(scale))
+        })
+    };
+    let mut found = HashSet::new();
+    for (i, &(_, o, slot)) in ops.iter().enumerate() {
+        if i >= ALWAYS && crate::deadline::expired() {
+            return None;
+        }
+        if !matches!(o, op::PUSH1 | op::PUSH2) || !wanted.contains(&slot) || found.contains(&slot) {
+            continue;
+        }
+        let here = from(i + 1);
+        // `PUSH2 routine JUMP`, the jump into the copy routine.
+        let routine = here
             .iter()
-            .filter(|p| p.slot == *slot && p.kind == "scalar")
-            .map(|p| (p.offset, p.width))
-            .collect();
-        sc.sort_unstable();
-        sc.dedup();
-        for w in sc.windows(2) {
-            let end = w[0].0 + w[0].1;
-            if w[1].0 > end {
-                holes.push((*slot, end, w[1].0 - end));
-            }
+            .position(|o| o.1 == op::JUMP)
+            .and_then(|j| j.checked_sub(1))
+            .filter(|&j| here[j].1 == op::PUSH2)
+            .and_then(|j| {
+                ops.binary_search_by_key(&(here[j].2 as usize), |o| o.0)
+                    .ok()
+            });
+        if decodes(here) || routine.is_some_and(|r| decodes(from(r))) {
+            found.insert(slot);
         }
     }
-    // Drop interior holes: the labels keep only used variables, so an unlabelled hole is as
-    // likely to be unused space as a missed variable.
-    holes.clear();
-    for (slot, offset, width) in holes {
-        preds.push(Pred {
-            slot,
-            offset,
-            width,
-            kind: "scalar",
-            t: "hole".to_string(),
-            reads: vec![],
-            writes: vec![],
-        });
+    Some(found)
+}
+
+/// In legacy code a `bytes` record stands only when the code decodes a string length for its
+/// slot. Before 0.8 the decode is inline ([`inline_string_slots`]). From 0.8 it is a helper shared
+/// by every string, so what shows is that the slot's word gets halved, in code that holds the
+/// 0x7f mask of a short length. Without either, the word is a number whose low bit the code tests,
+/// and the record becomes a `uint256`.
+fn retype_parity_words(preds: &mut [Pred], code: &[u8], halved: &HashSet<[u8; 32]>) {
+    let wanted: HashSet<u32> = preds
+        .iter()
+        .filter(|p| p.kind == "bytes")
+        .map(|p| p.slot)
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let masks_short_length = iterate_code(code, 0, None)
+        .any(|(_, CodeOp { op, arg, .. })| op == op::PUSH1 && arg == [0x7f]);
+    let Some(inline) = inline_string_slots(code, &wanted) else {
+        return;
+    };
+    for p in preds.iter_mut() {
+        if p.kind == "bytes" && !inline.contains(&p.slot) {
+            let mut s = [0u8; 32];
+            s[28..].copy_from_slice(&p.slot.to_be_bytes());
+            if !(masks_short_length && halved.contains(&s)) {
+                p.kind = "scalar";
+                p.offset = 0;
+                p.width = 32;
+            }
+        }
     }
 }
 
@@ -391,9 +463,40 @@ fn apply_static_reads(preds: &mut Vec<Pred>, reads: &[(u32, u8, u8)], pushes: &H
     }
 }
 
-/// Shifted static reads (fields.rs) at a slot the analysis already holds, in bytes no prediction
-/// there covers: the top or trailing fields of packed words evmole leaves out.
+/// A field at a byte offset is read as `(word >> 8 * offset) & mask`, with the mask sized to its
+/// type. Later casts only narrow it, so the widest mask read at an offset is a lower bound on the
+/// width of the field there, unless it would run into the next field.
+fn widen_to_reads(preds: &mut [Pred], reads: &[(u32, u8, u8)]) {
+    let mut widest: HashMap<(u32, u8), u8> = HashMap::new();
+    for &(slot, off, w) in reads {
+        let e = widest.entry((slot, off)).or_default();
+        *e = w.max(*e);
+    }
+    let starts: BTreeSet<(u32, u8)> = preds
+        .iter()
+        .filter(|p| p.kind == "scalar")
+        .map(|p| (p.slot, p.offset))
+        .collect();
+    for p in preds.iter_mut() {
+        if p.kind == "scalar"
+            && p.offset > 0
+            && let Some(&w) = widest.get(&(p.slot, p.offset))
+            && w > p.width
+            && starts
+                .range((p.slot, p.offset + 1)..(p.slot, p.offset + w))
+                .next()
+                .is_none()
+        {
+            p.width = w;
+        }
+    }
+}
+
+/// Shifted static reads (fields.rs) at a slot the analysis already holds: a field there is widened
+/// to the mask it is read with, and bytes no prediction covers become a field (the top or trailing
+/// fields of packed words evmole leaves out).
 fn add_shifted_fields(preds: &mut Vec<Pred>, reads: &[(u32, u8, u8)]) {
+    widen_to_reads(preds, reads);
     for &(slot, off, w) in reads {
         if !preds.iter().any(|p| p.slot == slot) {
             continue;
@@ -728,15 +831,9 @@ fn widen_whole_words(preds: &mut Vec<Pred>, (direct, routed): &(HashSet<u32>, Ha
                 p.width = 32;
                 p.t = format!("whole({})", p.t);
             }
-        } else if idx.len() > 1
-            && idx.iter().all(|&i| preds[i].kind == "scalar")
-            && (is_routed && idx.len() >= 3
-                || idx
-                    .iter()
-                    .any(|&i| preds[i].t == "uint256" && preds[i].width < 32))
-        {
-            // A full-word read cut short by the packing fix: the slot is one word whose bits
-            // the code unpacks by hand.
+        } else if is_routed && idx.len() >= 3 && idx.iter().all(|&i| preds[i].kind == "scalar") {
+            // A routed write beside three fields: the slot is one word whose bits the code
+            // unpacks by hand.
             let keep = idx[0];
             preds[keep].offset = 0;
             preds[keep].width = 32;
@@ -906,7 +1003,8 @@ fn constant_key_elements() -> &'static HashSet<U256> {
 /// * a packed flag word, `0x20` followed by 8 zero bytes;
 /// * the four EIP-1967 slots;
 /// * a constant-key mapping element (see [`constant_key_elements`]);
-/// * anything within 2^32 above keccak256(i) for i < 256 (array data areas).
+/// * anything within 2^32 of keccak256(i) for i < 256: array data areas, and the constants
+///   via-IR folds from them (`keccak256(i) - 1 + length` is how it reaches the last element).
 fn junk_by_rule(slot: &[u8; 32]) -> bool {
     use std::sync::OnceLock;
     static HASHES: OnceLock<Vec<U256>> = OnceLock::new();
@@ -933,7 +1031,7 @@ fn junk_by_rule(slot: &[u8; 32]) -> bool {
         || constant_key_elements().contains(&a)
         || hashes
             .iter()
-            .any(|h| a >= *h && a - *h < U256::from(1u64 << 32))
+            .any(|h| a.abs_diff(*h) < U256::from(1u64 << 32))
 }
 
 /// Slots that recur as false positives: [`junk_by_rule`], or one of the listed constants.
@@ -1014,15 +1112,19 @@ fn drop_map_elements(
         w[31] = 1;
         w
     }];
+    let mut seen_keys: HashSet<[u8; 32]> = keys.iter().copied().collect();
+    // The cap bounds the work on code made of constants. Compiled contracts push far fewer
+    // distinct ones, seldom above 2,000, and the key of a folded element can sit anywhere among
+    // them.
     let mut i = 0;
-    while i < code.len() && keys.len() < 400 {
+    while i < code.len() && keys.len() < 5000 {
         let op = code[i];
         if (0x60..=0x7f).contains(&op) {
             let n = (op - 0x5f) as usize;
             if i + 1 + n <= code.len() {
                 let mut w = [0u8; 32];
                 w[32 - n..].copy_from_slice(&code[i + 1..i + 1 + n]);
-                if !keys.contains(&w) {
+                if seen_keys.insert(w) {
                     keys.push(w);
                 }
             }
@@ -1030,20 +1132,26 @@ fn drop_map_elements(
         }
         i += 1;
     }
-    let cands: Vec<U256> = out.iter().map(|o| U256::from_be_bytes(o.0)).collect();
-    let mut bad: Vec<U256> = Vec::new();
+    let cands: BTreeSet<U256> = out.iter().map(|o| U256::from_be_bytes(o.0)).collect();
+    let mut bad: BTreeSet<U256> = BTreeSet::new();
     let mut buf = [0u8; 64];
     let span = U256::from(16u64);
-    for m in &maps {
-        buf[32..].copy_from_slice(m);
-        for k in &keys {
-            buf[..32].copy_from_slice(k);
-            let h = U256::from_be_bytes(alloy_primitives::keccak256(buf).0);
-            for c in &cands {
-                if *c >= h && *c - h < span && !bad.contains(c) {
-                    bad.push(*c);
-                }
+    // The analysis may have used the whole budget, and such a contract has the most slots to
+    // remove, so the first hashes always run, and each one after them costs a step. Keys are the
+    // outer loop: if the budget stops the pass, every mapping has still been tried against the
+    // first constants.
+    const ALWAYS: usize = 1 << 16;
+    let mut hashed = 0usize;
+    'keys: for k in &keys {
+        buf[..32].copy_from_slice(k);
+        for m in &maps {
+            hashed += 1;
+            if hashed > ALWAYS && crate::deadline::expired() {
+                break 'keys;
             }
+            buf[32..].copy_from_slice(m);
+            let h = U256::from_be_bytes(alloy_primitives::keccak256(buf).0);
+            bad.extend(cands.range(h..h.saturating_add(span)));
         }
     }
     // Array / long-bytes data areas: within 2^16 above keccak(S) for any slot S the analysis saw
@@ -1056,16 +1164,74 @@ fn drop_map_elements(
         let dspan = U256::from(1u64 << 16);
         for sl in &seen {
             let h = U256::from_be_bytes(alloy_primitives::keccak256(sl).0);
-            for c in &cands {
-                if *c >= h && *c - h < dspan && !bad.contains(c) {
-                    bad.push(*c);
-                }
-            }
+            bad.extend(cands.range(h..h.saturating_add(dspan)));
         }
     }
     if !bad.is_empty() {
         out.retain(|o| !bad.contains(&U256::from_be_bytes(o.0)));
     }
+}
+
+/// One field of a [`ns_table`] layout: slot offset, byte offset, width, kind.
+type NsField<'a> = (u16, u8, u8, &'a str);
+
+/// The number of slots a layout covers.
+fn span(fields: &[NsField]) -> U256 {
+    U256::from(fields.iter().map(|f| u64::from(f.0) + 1).max().unwrap_or(1))
+}
+
+fn table_kind(kind: &str) -> &'static str {
+    match kind {
+        "map" => "map",
+        "dyn_array" => "dyn_array",
+        "bytes" => "bytes",
+        _ => "scalar",
+    }
+}
+
+/// How many records (slot offset, byte offset, kind) a layout explains, less those it
+/// contradicts. A scalar read from byte 0 of a dynamic field's slot is its length and counts for
+/// neither.
+fn layout_fit(fields: &[NsField], records: &[(U256, u8, &str)]) -> i64 {
+    records
+        .iter()
+        .map(|&(at, offset, kind)| {
+            let mut here = fields.iter().filter(|f| U256::from(f.0) == at);
+            if here
+                .clone()
+                .any(|f| table_kind(f.3) == kind && (kind != "scalar" || f.1 == offset))
+            {
+                1
+            } else if kind == "scalar"
+                && offset == 0
+                && here.any(|f| matches!(f.3, "dyn_array" | "bytes"))
+            {
+                0
+            } else {
+                -1
+            }
+        })
+        .sum()
+}
+
+/// Fields of one slot never overlap: a scalar ends where the next one starts.
+fn truncate_overlaps(out: &mut Vec<([u8; 32], u8, u8, &'static str)>) {
+    let starts: BTreeSet<([u8; 32], u8)> = out
+        .iter()
+        .filter(|o| o.3 == "scalar")
+        .map(|o| (o.0, o.1))
+        .collect();
+    for o in out.iter_mut().filter(|o| o.3 == "scalar") {
+        let after = (Bound::Excluded((o.0, o.1)), Bound::Unbounded);
+        if let Some(&(slot, next)) = starts.range(after).next()
+            && slot == o.0
+            && next - o.1 < o.2
+        {
+            o.2 = next - o.1;
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
 }
 
 fn high_preds(records: &[StorageRecord], code: &[u8]) -> Vec<([u8; 32], u8, u8, &'static str)> {
@@ -1121,40 +1287,51 @@ fn high_preds(records: &[StorageRecord], code: &[u8]) -> Vec<([u8; 32], u8, u8, 
     if !out.is_empty() {
         drop_map_elements(&mut out, records, code);
     }
-    {
-        let raw_hits = ns_raw_hits(code);
-        for (g, (base_hex, fields)) in ns_table::NS_TABLE.iter().enumerate() {
-            let base = U256::from_str_radix(base_hex, 16).unwrap();
-            let span = fields.iter().map(|f| f.0 as u64).max().unwrap_or(0) + 1;
-            if !raw_hits[g]
-                && !bases
-                    .iter()
-                    .any(|c| *c >= base && *c - base < U256::from(span))
-            {
-                continue;
-            }
-            {
-                // The table knows the struct: drop evmole's guesses inside its slot range.
-                out.retain(|(sl, ..)| {
-                    let h = U256::from_be_bytes(*sl);
-                    !(h >= base && h - base < U256::from(span))
-                });
-            }
-            for &(o, off, w, kind) in fields.iter() {
-                let slot: [u8; 32] = (base + U256::from(o as u64)).to_be_bytes();
-                let kind: &'static str = match kind {
-                    "map" => "map",
-                    "dyn_array" => "dyn_array",
-                    "bytes" => "bytes",
-                    _ => "scalar",
-                };
-                let item = (slot, off, w, kind);
-                if !out.contains(&item) {
-                    out.push(item);
+    let raw_hits = ns_raw_hits(code);
+    let mut first = 0;
+    // Entries that share a base are alternative layouts of one struct.
+    for layouts in ns_table::NS_TABLE.chunk_by(|a, b| a.0 == b.0) {
+        let hits = &raw_hits[first..first + layouts.len()];
+        first += layouts.len();
+        let base = U256::from_str_radix(layouts[0].0, 16).unwrap();
+        let in_span = |h: U256, fields: &[NsField]| h >= base && h - base < span(fields);
+        let referenced = hits
+            .iter()
+            .zip(layouts)
+            .any(|(hit, (_, fields))| *hit || bases.iter().any(|c| in_span(*c, fields)));
+        if !referenced {
+            continue;
+        }
+        // The layout that fits the analysis's records best; the first listed wins a tie.
+        let mut fields = layouts[0].1;
+        if layouts.len() > 1 {
+            let longest = layouts.iter().map(|l| span(l.1)).max().unwrap_or_default();
+            let inside: Vec<(U256, u8, &str)> = cands
+                .iter()
+                .filter_map(|&(slot, offset, _, kind)| {
+                    let at = U256::from_be_bytes(slot).checked_sub(base)?;
+                    (at < longest).then_some((at, offset, kind))
+                })
+                .collect();
+            let mut best = layout_fit(fields, &inside);
+            for &(_, other) in &layouts[1..] {
+                let fit = layout_fit(other, &inside);
+                if fit > best {
+                    (fields, best) = (other, fit);
                 }
             }
         }
+        // The table knows the struct: drop evmole's guesses inside its slot range.
+        out.retain(|(sl, ..)| !in_span(U256::from_be_bytes(*sl), fields));
+        for &(o, off, w, kind) in fields {
+            let slot: [u8; 32] = (base + U256::from(o)).to_be_bytes();
+            let item = (slot, off, w, table_kind(kind));
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
     }
+    truncate_overlaps(&mut out);
     out
 }
 
@@ -1441,8 +1618,8 @@ fn recover_vars(code: &[u8]) -> Vec<Variable> {
             let mut preds = build_preds(&records);
             // `word & 1` alone types a slot as a string; a string's length decode also halves
             // the word (`word / 2`, `shr(1, word)`). Without it, the slot is a uint256 tested for
-            // parity. Via-IR only: legacy decodes the length from a masked word evmole doesn't
-            // follow, so applying it there would regress the legacy pipeline.
+            // parity. Legacy code before 0.8 halves a masked word evmole doesn't follow, so there
+            // the decode is looked for in the bytecode (`retype_parity_words`).
             if looks_via_ir(code) {
                 for p in preds.iter_mut() {
                     if p.kind == "bytes" {
@@ -1455,6 +1632,8 @@ fn recover_vars(code: &[u8]) -> Vec<Variable> {
                         }
                     }
                 }
+            } else if looks_legacy(code) {
+                retype_parity_words(&mut preds, code, &halved);
             }
             fix_packing(&mut preds);
             fix_kinds(
@@ -1522,7 +1701,7 @@ mod tests {
     #[test]
     fn listed_false_positives_are_not_already_covered_by_a_rule() {
         let list = listed_false_positives();
-        assert_eq!(list.len(), 13);
+        assert_eq!(list.len(), 12);
         let unique: HashSet<&U256> = list.iter().collect();
         assert_eq!(unique.len(), list.len(), "a value is listed twice");
         for v in list {
@@ -1558,5 +1737,61 @@ mod tests {
         assert!(!junk_slot(&word(
             "02dd7bc7dec4dceedda775e58dd541e08a116c6c53815c0bd028192f7b626800"
         )));
+    }
+
+    /// `PUSH2` of each value: code made of constants and nothing else.
+    fn pushes(values: impl IntoIterator<Item = u16>) -> Vec<u8> {
+        values
+            .into_iter()
+            .flat_map(|v| {
+                let [hi, lo] = v.to_be_bytes();
+                [0x61, hi, lo]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_folded_element_is_found_past_hundreds_of_constants() {
+        let code = pushes((0x1000..0x11f4).chain([0x4321]));
+        let map = word("5");
+        let preimage = [word("4321"), map].concat();
+        let element = alloy_primitives::keccak256(preimage).0;
+        let mut out = vec![(map, 0, 32, "map"), (element, 0, 32, "scalar")];
+        drop_map_elements(&mut out, &[], &code);
+        assert_eq!(out, [(map, 0, 32, "map")]);
+    }
+
+    /// 5,000 constants against 4,000 mappings is 20 million hashes.
+    #[test]
+    fn hostile_constants_and_mappings_stop_at_the_budget() {
+        let code = pushes(0..5000);
+        let mappings: Vec<_> = (0..4000u32)
+            .map(|i| (word(&format!("{:x}", 0x10000 + i)), 0, 32, "map"))
+            .collect();
+        for budget in [Budget::Millis(1), Budget::Steps(1_000)] {
+            let mut out = mappings.clone();
+            crate::deadline::start(budget);
+            let start = std::time::Instant::now();
+            drop_map_elements(&mut out, &[], &code);
+            assert!(crate::deadline::was_hit(), "{budget:?}");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "{budget:?} took {:?}",
+                start.elapsed()
+            );
+            crate::deadline::clear();
+        }
+    }
+
+    /// The string scan reads a deployed contract whole even on a short budget, and each
+    /// instruction after those costs a step, so it gives up on longer code.
+    #[test]
+    fn the_string_length_scan_stops_at_the_budget_on_oversized_code() {
+        let wanted = HashSet::from([0]);
+        crate::deadline::start(Budget::Steps(1_000));
+        assert!(inline_string_slots(&[0x60, 0x00].repeat(1_000), &wanted).is_some());
+        assert!(inline_string_slots(&[0x60, 0x00].repeat(100_000), &wanted).is_none());
+        assert!(crate::deadline::was_hit());
+        crate::deadline::clear();
     }
 }

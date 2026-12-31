@@ -20,6 +20,15 @@ contract Namespaced {
 --bin-runtime` (`packed_rmw.sol` with `--via-ir` too). The tests check which functions are reported
 as reading and writing their variables.
 
+`word_rewrite.hex`, `narrow_read.hex`, `array_copy.hex`, `struct_field.hex`, `parity_word.hex` and
+`string_helper.hex` are the runtime code of the `.sol` files of the same names, and
+`diamond_array.hex` and `diamond_slots.hex` are that of the `SelectorArray` and `SelectorSlots`
+contracts in `diamonds.sol`.
+`parity_word.sol` is compiled with solc 0.6.12 `--optimize --bin-runtime` and the others with solc
+0.8.30 `--optimize --no-cbor-metadata --bin-runtime` (`array_copy.sol` and `struct_field.sol` with
+`--via-ir` too). Each source says what the compiled code does that the tests in `tests/layout.rs`
+check.
+
 Deployed code, read with `eth_getCode` on 2026-12-10, for the proxy tests:
 
 | File | Contract |

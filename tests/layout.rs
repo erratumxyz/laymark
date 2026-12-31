@@ -503,3 +503,102 @@ fn vyper_selectors_follow_writes_to_nested_mapping_roots() {
     assert_eq!(readers, ["0x775ad527"]); // allow
     assert_eq!(writers, ["0xb9ee64d9"]);
 }
+
+/// The layout of a compiled fixture under a step budget, so that a slow machine changes nothing.
+fn layout_of(name: &str) -> Vec<(String, u8, u8, Kind)> {
+    let path = format!("tests/fixtures/{name}.hex");
+    let got = recover_with(&code(&path), &Options::new().with_steps(100_000_000)).unwrap();
+    assert!(!got.truncated, "{path}");
+    keys(&got.variables)
+}
+
+/// Writing a packed field loads the whole word; that word is not a variable of its own.
+#[test]
+fn a_word_loaded_to_rewrite_a_field_is_not_a_uint256() {
+    assert_eq!(layout_of("word_rewrite"), [(slot(0), 20, 8, Kind::Scalar)]);
+}
+
+/// A cast after the read narrows the value, not the field.
+#[test]
+fn a_packed_field_is_as_wide_as_the_mask_it_is_read_with() {
+    assert_eq!(
+        layout_of("narrow_read"),
+        [
+            (slot(0), 0, 20, Kind::Scalar),
+            (slot(0), 20, 8, Kind::Scalar)
+        ]
+    );
+}
+
+/// Via-IR folds `keccak256(0) - 1`, from which it reaches the last word of the array.
+#[test]
+fn the_word_before_an_array_data_area_is_not_a_variable() {
+    assert_eq!(layout_of("array_copy"), [(slot(0), 0, 32, Kind::DynArray)]);
+}
+
+/// Legacy code before 0.8 decodes a string length inline; a parity test without it is a number.
+#[test]
+fn a_parity_test_alone_does_not_make_a_legacy_string() {
+    assert_eq!(
+        layout_of("parity_word"),
+        [
+            (slot(0), 0, 32, Kind::Bytes),
+            (slot(1), 0, 20, Kind::Scalar),
+            (slot(2), 0, 32, Kind::Scalar),
+            (slot(3), 0, 32, Kind::Scalar),
+        ]
+    );
+}
+
+/// From 0.8 the decode is a helper, so the string is known by its halved word.
+#[test]
+fn a_string_decoded_in_a_helper_stays_a_string() {
+    assert_eq!(
+        layout_of("string_helper"),
+        [
+            (slot(0), 0, 32, Kind::Bytes),
+            (slot(1), 0, 20, Kind::Scalar)
+        ]
+    );
+}
+
+/// Via-IR reads and rewrites a struct's fields through masks on the whole word.
+#[test]
+fn a_struct_field_ends_where_the_next_one_starts() {
+    let at =
+        |n: u8| format!("0xa7a4b1f6a1fbb5c73ff3bda0c7a3a1c1f5b0c6e2f8b8d2a1e9c3b4d5e6f708{n:02x}");
+    assert_eq!(
+        layout_of("struct_field"),
+        [
+            (at(0), 0, 32, Kind::Scalar), // total
+            (at(1), 0, 8, Kind::Scalar),  // stamp
+            (at(1), 8, 20, Kind::Scalar), // owner
+        ]
+    );
+}
+
+/// The reference diamonds share one namespace and differ in the struct behind it.
+#[test]
+fn each_diamond_layout_is_told_apart_by_what_the_code_does() {
+    let at =
+        |n: u8| format!("0xc8fcad8db84d3cc18b4c41d551ea0ee66dd599cde068d998e57d5e09332c13{n:02x}");
+    assert_eq!(
+        layout_of("diamond_array"),
+        [
+            (at(0x1c), 0, 32, Kind::Map),
+            (at(0x1d), 0, 32, Kind::DynArray),
+            (at(0x1e), 0, 32, Kind::Map),
+            (at(0x1f), 0, 20, Kind::Scalar),
+        ]
+    );
+    assert_eq!(
+        layout_of("diamond_slots"),
+        [
+            (at(0x1c), 0, 32, Kind::Map),
+            (at(0x1d), 0, 32, Kind::Map),
+            (at(0x1e), 0, 2, Kind::Scalar),
+            (at(0x1f), 0, 32, Kind::Map),
+            (at(0x20), 0, 20, Kind::Scalar),
+        ]
+    );
+}

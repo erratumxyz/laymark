@@ -1,9 +1,11 @@
 //! Budget for one request: analysis loops poll `expired()` and stop early.
 //!
 //! The budget is either wall-clock time or a count of polls ("steps": one per interpreted EVM
-//! instruction across the passes, and one per loop iteration in the Vyper reader). Both are read through one monotonic clock so the passes that
-//! divide the remaining budget between functions work the same in either mode. A step budget does
-//! not depend on the machine, so the same input and the same budget give the same output.
+//! instruction across the passes, one per loop iteration in the Vyper reader, and one per
+//! iteration of the string scan or hashing pass once past its floor). Both are read through one
+//! monotonic clock so the passes that divide the remaining budget between functions work the same
+//! in either mode. A step budget does not depend on the machine, so the same input and the same
+//! budget give the same output.
 use std::cell::Cell;
 use std::time::Instant;
 
