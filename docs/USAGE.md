@@ -146,7 +146,7 @@ wait
 cat part.??.out > layouts.jsonl                     # line N answers line N of codes.txt
 ```
 
-Measured on an Apple M4 (4 performance and 6 efficiency cores) over the 371 contracts of the first benchmark set (`benchmark/data/first/holdout.jsonl`), RPC reads not included: one `--serve` process does about 49 contracts a second at the default 40 ms budget (7.6 s for the set), and about 12 a second with `--steps 100000000` (30.5 s), the setting that cuts none of them short. Eight processes finished the set in 1.4 s at the default budget and in 8.0 s at 100 million steps. The split gives each process the same number of lines, not the same amount of work, so a few big contracts in one part set the finish time and the speedup is less than linear.
+Measured with laymark 0.1.0 on an Apple M4 (4 performance and 6 efficiency cores) over the 371 contracts of the first benchmark set (`benchmark/data/first/holdout.jsonl`), RPC reads not included: one `--serve` process does about 49 contracts a second at the default 40 ms budget (7.6 s for the set), and about 12 a second with `--steps 100000000` (30.5 s), the setting that cuts none of them short. Eight processes finished the set in 1.4 s at the default budget and in 8.0 s at 100 million steps. The split gives each process the same number of lines, not the same amount of work, so a few big contracts in one part set the finish time and the speedup is less than linear.
 
 ## Repeatable runs
 
