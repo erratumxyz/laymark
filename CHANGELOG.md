@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.9
+
+laymark reads more variables correctly from the same bytecode.
+
+- A packed field read through a narrowing cast keeps its own width, and a struct field ends where the next one starts.
+- A slot word loaded only to rewrite one field no longer adds a second variable.
+- The word before an array's data area is no longer reported as a variable.
+- Code built before Solidity 0.8: a number whose low bit is tested is no longer reported as a `string`.
+- Diamonds: the two EIP-2535 reference layouts, which share one storage namespace, are told apart.
+
+On the 1,490 published contracts the score goes from 93.5 to 93.8, precision from 94.8 to 95.5, recall from 96.4 to 96.6 and F1 from 95.6 to 96.0. Reader and writer overlap stays 93.1, and the median time at the 40 ms budget of `--serve` is 16 ms for both versions, run back to back. On 600 contracts outside the benchmark the score goes from 79.85 to 80.53, and reader and writer overlap slips from 89.25 to 89.24. The full figures are in [the report](benchmark/REPORT.md).
+
 ## 0.1.8
 
 laymark lists the functions that read and write each variable. 0.1.8 corrects those lists on Solidity and reports them on Vyper.
